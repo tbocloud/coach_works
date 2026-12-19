@@ -40,6 +40,8 @@ def job_card_has_permission(doc, ptype=None, user=None, **kwargs) -> bool:
 	if not employees:
 		return False
 	if doc.is_new():
+		# a worker's first log on a card: the card has no rows yet, so they cannot be matched.
+		# Left open on purpose; how a worker's work is tagged is decided in the app project.
 		return True
 	rows = list(doc.get("time_logs") or []) + list(doc.get("employee") or [])
 	if any(row.get("employee") in employees for row in rows):

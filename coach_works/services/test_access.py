@@ -82,3 +82,21 @@ class TestAccess(ERPNextTestSuite):
 		)
 		self.assertNotIn("Coach Supervisor", roles)
 		self.assertNotIn("Coach Worker", roles)
+
+	def test_supervisor_cannot_move_row_to_self_logging_worker(self):
+		other_user, other = make_worker("Coach Test Other", ["Coach Worker"])
+		frappe.db.set_value("Employee", self.worker, "supervisor_may_log", 1)
+		doc = self.log_time(self.first, self.worker, self.supervisor_user)
+		frappe.set_user(self.supervisor_user)
+		doc = frappe.get_doc("Job Card", self.first)
+		doc.time_logs[0].employee = other
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
+
+	def test_logged_by_cannot_be_overwritten(self):
+		doc = self.log_time(self.first, self.worker, self.worker_user)
+		frappe.set_user(self.worker_user)
+		doc = frappe.get_doc("Job Card", self.first)
+		doc.time_logs[0].logged_by = "Administrator"
+		doc.save()
+		self.assertEqual(frappe.get_doc("Job Card", self.first).time_logs[0].logged_by, self.worker_user)

@@ -46,16 +46,16 @@ LOOKUPS = ["Item", "Warehouse", "Workstation", "Operation", "BOM"]
 PERMISSIONS = {
 	"Coach Manager": {
 		**dict.fromkeys(MANAGER_FULL, FULL),
-		**dict.fromkeys(LOOKUPS + ["Supplier", "Account"], READ),
+		**dict.fromkeys([*LOOKUPS, "Supplier", "Account"], READ),
 	},
 	"Coach Office": {
 		**dict.fromkeys(OFFICE_WORK, WORK),
-		**dict.fromkeys(LOOKUPS + ["Project", "Quality Inspection", "Supplier"], READ),
+		**dict.fromkeys([*LOOKUPS, "Project", "Quality Inspection", "Supplier"], READ),
 	},
 	"Coach Supervisor": {
 		**dict.fromkeys(["Work Order", "Job Card", "Stock Entry", "Quality Inspection"], WORK),
 		**dict.fromkeys(
-			LOOKUPS + ["Employee", "Project", "Customer", "Sales Order", "Subcontracting Order"], READ
+			[*LOOKUPS, "Employee", "Project", "Customer", "Sales Order", "Subcontracting Order"], READ
 		),
 	},
 	"Coach Worker": {
@@ -72,6 +72,10 @@ def sync_role_permissions():
 
 	for role, grants in PERMISSIONS.items():
 		for doctype, ptypes in grants.items():
+			if not frappe.get_meta(doctype).is_submittable:
+				ptypes = tuple(p for p in ptypes if p not in ("submit", "cancel"))
+			# the first add_permission for a doctype copies its standard perms into Custom DocPerm
+			# (setup_custom_perms), so standard roles keep their access
 			if not frappe.db.exists(
 				"Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0}
 			):

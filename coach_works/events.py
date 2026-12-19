@@ -166,16 +166,17 @@ def job_card_validate(doc, method=None):
 		is_new = not row.get("name") or bool(row.get("__islocal"))
 		if is_new:
 			row.logged_by = session_user
-			if supervisor_only and row.get("employee"):
-				worker_user, may_log, worker_name = frappe.db.get_value(
-					"Employee", row.employee, ["user_id", "supervisor_may_log", "employee_name"]
-				)
-				if worker_user and worker_user != session_user and not may_log:
-					frappe.throw(
-						_(
-							"{0} logs their own work. Ask the manager to allow supervisor logging for them."
-						).format(worker_name or row.employee)
-					)
+			if supervisor_only:
+				_check_may_log(row.get("employee"), session_user)
+		else:
+			# logged_by cannot be forged, and moving a row to another worker needs the same permission
+			stored = frappe.db.get_value(
+				"Job Card Time Log", row.name, ["employee", "logged_by"], as_dict=True
+			)
+			if stored:
+				row.logged_by = stored.logged_by
+				if supervisor_only and row.get("employee") != stored.employee:
+					_check_may_log(row.get("employee"), session_user)
 		if (
 			options
 			and row.get("work_done")
@@ -183,6 +184,20 @@ def job_card_validate(doc, method=None):
 		):
 			if row.work_done.strip() not in options:
 				frappe.throw(_("Row #{0}: Work Done must be one of: {1}").format(row.idx, ", ".join(options)))
+
+
+def _check_may_log(employee, session_user):
+	"""A supervisor logs for a worker with a login only when the manager allowed it."""
+	values = frappe.db.get_value("Employee", employee, ["user_id", "supervisor_may_log", "employee_name"])
+	if not values:
+		return  # no such employee: Link validation reports it
+	worker_user, may_log, worker_name = values
+	if worker_user and worker_user != session_user and not may_log:
+		frappe.throw(
+			_("{0} logs their own work. Ask the manager to allow supervisor logging for them.").format(
+				worker_name or employee
+			)
+		)
 
 
 def _work_done_options(operation) -> list[str]:
