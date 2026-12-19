@@ -5,6 +5,7 @@ Object.assign(coach_works.coach_job, {
 	STAGE_METHODS: "coach_works.services.stage",
 	PRODUCTION_METHODS: "coach_works.services.production",
 	QUALITY_METHODS: "coach_works.services.quality",
+	DELIVERY_METHODS: "coach_works.services.delivery",
 	MANAGER_ROLES: ["Coach Manager", "System Manager"],
 	// extra work found during the build can be estimated in these stages
 	ADDITIONAL_WORK_STAGES: ["Ordered", "In Work", "Quality Check", "Ready"],
@@ -44,6 +45,17 @@ Object.assign(coach_works.coach_job, {
 			label: "Quality Check",
 			show: () => frappe.model.can_create("Quality Inspection"),
 			action: (frm) => coach_works.coach_job.quality_check(frm),
+		},
+		Ready: {
+			label: "Deliver",
+			show: () => frappe.model.can_create("Delivery Note"),
+			action: (frm) => coach_works.coach_job.deliver(frm),
+		},
+		Delivered: {
+			label: "Make Invoice",
+			show: (frm) =>
+				frappe.model.can_create("Sales Invoice") && !(frm.doc.__onload || {}).has_invoice,
+			action: (frm) => coach_works.coach_job.make_invoice(frm),
 		},
 	},
 
@@ -123,6 +135,39 @@ Object.assign(coach_works.coach_job, {
 			freeze: true,
 		});
 		frappe.set_route("Form", "Quality Inspection", message);
+	},
+
+	deliver(frm) {
+		frappe.confirm(
+			__("Hand over the vehicle to the customer now? The job will be marked as delivered."),
+			async () => {
+				if (frm.is_dirty()) await frm.save();
+				await frappe.call({
+					method: `${this.DELIVERY_METHODS}.deliver`,
+					args: { job: frm.doc.name },
+					freeze: true,
+					freeze_message: __("Delivering..."),
+				});
+				frappe.show_alert({ message: __("Delivered"), indicator: "green" });
+				frm.reload_doc();
+			}
+		);
+	},
+
+	// opens a draft bill with the advances taken off, for the office to check and submit
+	make_invoice(frm) {
+		frappe.confirm(
+			__("Make the bill for this job? It opens as a draft so you can check it before submitting."),
+			async () => {
+				if (frm.is_dirty()) await frm.save();
+				const { message } = await frappe.call({
+					method: `${this.DELIVERY_METHODS}.make_invoice`,
+					args: { job: frm.doc.name },
+					freeze: true,
+				});
+				frappe.set_route("Form", "Sales Invoice", message);
+			}
+		);
 	},
 
 	// `estimate`: an accepted Additional estimate; without it, the job's own work starts

@@ -32,7 +32,10 @@ def sales_order_on_submit(doc, method=None):
 
 
 def sales_order_on_cancel(doc, method=None):
-	"""The job is open for a new order again, and its estimates can be accepted again."""
+	"""The job is open for a new order again, and its estimates can be accepted again.
+
+	Without a live order nothing is due, so the job's balance goes to 0.
+	"""
 	if not doc.get("coach_job"):
 		return
 	if frappe.db.get_value("Coach Job", doc.coach_job, "sales_order") == doc.name:
@@ -51,6 +54,62 @@ def sales_invoice_before_validate(doc, method=None):
 			if job:
 				doc.coach_job = job
 				return
+
+
+def sales_invoice_on_submit(doc, method=None):
+	"""The job's money counts the invoice's payments."""
+	if not doc.get("coach_job") or doc.get("is_return"):
+		# a credit note refers to the job's invoice; the job stays billed on the original
+		return
+	update_job_money(doc.coach_job)
+
+
+sales_invoice_on_cancel = sales_invoice_on_submit
+
+
+def delivery_note_before_validate(doc, method=None):
+	"""A Delivery Note made from the order (not from the job's Deliver button) gets the order's job."""
+	if doc.get("coach_job"):
+		return
+	for row in doc.get("items") or []:
+		if row.get("against_sales_order"):
+			job = frappe.db.get_value("Sales Order", row.against_sales_order, "coach_job")
+			if job:
+				doc.coach_job = job
+				return
+
+
+def delivery_note_validate(doc, method=None):
+	"""Nothing of a job is delivered before its Quality Check has passed."""
+	if doc.get("is_return"):
+		return
+	from coach_works.services.delivery import refuse_without_qc_pass
+
+	jobs = {doc.coach_job} if doc.get("coach_job") else set()
+	orders = {row.against_sales_order for row in doc.get("items") or [] if row.get("against_sales_order")}
+	for order in orders:
+		job = frappe.db.get_value("Sales Order", order, "coach_job")
+		if job:
+			jobs.add(job)
+	for job in sorted(jobs):
+		refuse_without_qc_pass(job)
+
+
+def delivery_note_on_submit(doc, method=None):
+	"""The job is Delivered once all its builds are delivered."""
+	if not doc.get("coach_job") or doc.get("is_return"):
+		return
+	from coach_works.services.delivery import after_delivery
+
+	after_delivery(doc)
+
+
+def delivery_note_on_cancel(doc, method=None):
+	if not doc.get("coach_job") or doc.get("is_return"):
+		return
+	from coach_works.services.delivery import after_delivery_cancel
+
+	after_delivery_cancel(doc)
 
 
 def payment_entry_on_submit(doc, method=None):
@@ -99,8 +158,8 @@ def update_job_money(job: str) -> None:
 		)
 		received = query.run()[0][0] or 0.0
 
-	values = {"advance_received": received}
-	if order:
+	values = {"advance_received": received, "balance_due": 0}
+	if order and frappe.db.get_value("Sales Order", order, "docstatus") == 1:
 		total, rounded = frappe.db.get_value("Sales Order", order, ["grand_total", "rounded_total"])
 		values["balance_due"] = (rounded or total or 0) - received
 	frappe.db.set_value("Coach Job", job, values, update_modified=False)

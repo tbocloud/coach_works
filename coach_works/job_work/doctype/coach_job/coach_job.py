@@ -15,6 +15,17 @@ class CoachJob(Document):
 		# a new job always starts at the first stage; stage.set_stage moves it on from there
 		self.stage = FIRST_STAGE
 
+	def onload(self):
+		# the form shows Make Invoice only while the job has no invoice, draft or submitted
+		self.set_onload(
+			"has_invoice",
+			bool(
+				frappe.db.exists(
+					"Sales Invoice", {"coach_job": self.name, "docstatus": ["<", 2], "is_return": 0}
+				)
+			),
+		)
+
 	def validate(self):
 		self.keep_stage()
 		self.status = get_job_status(self.stage)

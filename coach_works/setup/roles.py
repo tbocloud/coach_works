@@ -41,12 +41,18 @@ OFFICE_WORK = [
 	"Subcontracting Receipt",
 ]  # fmt: skip
 LOOKUPS = ["Item", "Warehouse", "Workstation", "Operation", "BOM"]
+# the checklist a Quality Inspection is made from, and its points and sections
+QC_LOOKUPS = [
+	"Quality Inspection Template",
+	"Quality Inspection Parameter",
+	"Quality Inspection Parameter Group",
+]
 
 # role -> {doctype: ptypes}; permlevel 0 only, so cost fields (permlevel 1) stay hidden
 PERMISSIONS = {
 	"Coach Manager": {
 		**dict.fromkeys(MANAGER_FULL, FULL),
-		**dict.fromkeys([*LOOKUPS, "Supplier", "Account"], READ),
+		**dict.fromkeys([*LOOKUPS, *QC_LOOKUPS, "Supplier", "Account"], READ),
 	},
 	"Coach Office": {
 		**dict.fromkeys(OFFICE_WORK, WORK),
@@ -55,7 +61,8 @@ PERMISSIONS = {
 	"Coach Supervisor": {
 		**dict.fromkeys(["Work Order", "Job Card", "Stock Entry", "Quality Inspection"], WORK),
 		**dict.fromkeys(
-			[*LOOKUPS, "Employee", "Project", "Customer", "Sales Order", "Subcontracting Order"], READ
+			[*LOOKUPS, *QC_LOOKUPS, "Employee", "Project", "Customer", "Sales Order", "Subcontracting Order"],
+			READ,
 		),
 	},
 	"Coach Worker": {

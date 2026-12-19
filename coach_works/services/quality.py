@@ -85,15 +85,14 @@ def final_job_card(job) -> str:
 	"""The last operation's Job Card of the job's own Work Order (not of additional work)."""
 	if not job.fg_item:
 		frappe.throw(_("This job has no work started yet."), title=_("No work"))
-	# the caller checked permission on the job: its Work Order and Job Cards are read with get_all
-	orders = frappe.get_all(
+	orders = frappe.get_list(
 		"Work Order",
 		filters={"coach_job": job.name, "production_item": job.fg_item, "docstatus": 1},
 		pluck="name",
 		order_by="creation desc",
 		limit=1,
 	)
-	cards = orders and frappe.get_all(
+	cards = orders and frappe.get_list(
 		"Job Card",
 		filters={"work_order": orders[0], "finished_good": job.fg_item, "docstatus": ["<", 2]},
 		pluck="name",
