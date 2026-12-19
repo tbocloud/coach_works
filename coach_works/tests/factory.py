@@ -99,3 +99,43 @@ def setup_coach_settings():
 	)
 	settings.save(ignore_permissions=True)
 	return settings
+
+
+def make_employee(first_name: str) -> str:
+	"""An active Employee of _Test Company, found again by first name."""
+	name = frappe.db.get_value("Employee", {"first_name": first_name, "company": COMPANY})
+	if name:
+		return name
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Employee",
+				"first_name": first_name,
+				"company": COMPANY,
+				"gender": "Female",
+				"date_of_birth": "1990-01-01",
+				"date_of_joining": "2020-01-01",
+				"status": "Active",
+			}
+		)
+		.insert()
+		.name
+	)
+
+
+def make_customer_vehicle(customer: str | None = None, **kwargs) -> str:
+	"""A new Customer Vehicle on every call (chassis numbers must be unique when given)."""
+	doc = frappe.get_doc({"doctype": "Customer Vehicle", "customer": customer or make_customer(), **kwargs})
+	return doc.insert().name
+
+
+def make_coach_job(do_not_save: bool = False, **kwargs):
+	"""A New Build Coach Job for the test customer with a fresh vehicle, unless overridden."""
+	customer = kwargs.pop("customer", None) or make_customer()
+	values = {"doctype": "Coach Job", "job_type": "New Build", "customer": customer}
+	job_type = kwargs.get("job_type", "New Build")
+	if job_type != "Job Work" and "customer_vehicle" not in kwargs:
+		values["customer_vehicle"] = make_customer_vehicle(customer)
+	values.update(kwargs)
+	doc = frappe.get_doc(values)
+	return doc if do_not_save else doc.insert()
