@@ -19,7 +19,9 @@ frappe.ui.form.on("Build Estimate", {
 			);
 		}
 		if (["Draft", "Quoted"].includes(frm.doc.status) && frappe.model.can_create("Quotation")) {
-			frm.add_custom_button(__("Make Quotation"), () => coach_works.build_estimate.make_quotation(frm));
+			frm.add_custom_button(__("Make Quotation"), () =>
+				coach_works.build_estimate.make_quotation(frm)
+			);
 			frm.change_custom_button_type(__("Make Quotation"), null, "primary");
 		}
 	},
@@ -69,7 +71,10 @@ Object.assign(coach_works.build_estimate, {
 					method: "coach_works.services.estimate.copy_from_job",
 					args: { estimate: frm.doc.name, source_job },
 				});
-				frappe.show_alert({ message: __("Copied from {0}", [source_job]), indicator: "green" });
+				frappe.show_alert({
+					message: __("Copied from {0}", [source_job]),
+					indicator: "green",
+				});
 				frm.reload_doc();
 			},
 			__("Copy from previous job"),

@@ -65,7 +65,8 @@ Object.assign(coach_works.coach_job, {
 			action: (frm) => coach_works.coach_job.deliver(frm),
 			warranty: {
 				label: "Deliver",
-				show: (frm) => frappe.model.can_create("Stock Entry") && !!(frm.perm[0] || {}).write,
+				show: (frm) =>
+					frappe.model.can_create("Stock Entry") && !!(frm.perm[0] || {}).write,
 				action: (frm) => coach_works.coach_job.close_warranty_job(frm),
 			},
 		},
@@ -220,7 +221,9 @@ Object.assign(coach_works.coach_job, {
 	// opens a draft bill with the advances taken off, for the office to check and submit
 	make_invoice(frm) {
 		frappe.confirm(
-			__("Make the bill for this job? It opens as a draft so you can check it before submitting."),
+			__(
+				"Make the bill for this job? It opens as a draft so you can check it before submitting."
+			),
 			async () => {
 				if (frm.is_dirty()) await frm.save();
 				const { message } = await frappe.call({
@@ -543,7 +546,10 @@ Object.assign(coach_works.coach_job, {
 						method: `${this.STAGE_METHODS}.change_stage`,
 						args: { job: frm.doc.name, stage },
 					});
-					frappe.show_alert({ message: __("Moved to {0}", [__(stage)]), indicator: "green" });
+					frappe.show_alert({
+						message: __("Moved to {0}", [__(stage)]),
+						indicator: "green",
+					});
 					frm.reload_doc();
 				},
 				__("Change Stage"),

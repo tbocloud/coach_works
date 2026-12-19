@@ -104,19 +104,16 @@ Object.assign(coach_works.subcontract, {
 					.map((row) => `${esc(row.item_name)}: ${flt(row.qty)} ${esc(row.uom || "")}`)
 					.join("<br>");
 		}
-		frappe.confirm(
-			text,
-			async () => {
-				await frappe.call({
-					method: `${this.METHODS}.receive`,
-					args: { subcontracting_order: order.subcontracting_order },
-					freeze: true,
-					freeze_message: __("Receiving..."),
-				});
-				frappe.show_alert({ message: __("Received"), indicator: "green" });
-				on_done && on_done();
-			}
-		);
+		frappe.confirm(text, async () => {
+			await frappe.call({
+				method: `${this.METHODS}.receive`,
+				args: { subcontracting_order: order.subcontracting_order },
+				freeze: true,
+				freeze_message: __("Receiving..."),
+			});
+			frappe.show_alert({ message: __("Received"), indicator: "green" });
+			on_done && on_done();
+		});
 	},
 
 	// Coach Job: pick the operation when more than one is with a subcontractor

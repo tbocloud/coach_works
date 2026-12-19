@@ -35,7 +35,9 @@ Object.assign(coach_works.job_card, {
 			frm.add_custom_button(__("Issue Materials"), () => this.issue(frm, info.issue_rows));
 		}
 		if (can_move && (info.wip_rows || []).length) {
-			frm.add_custom_button(__("Return Materials"), () => this.return_rows(frm, info.wip_rows));
+			frm.add_custom_button(__("Return Materials"), () =>
+				this.return_rows(frm, info.wip_rows)
+			);
 		}
 		// a subcontracted operation stays in the store its order names
 		if (!flt(doc.transferred_qty) && !order.subcontracting_order) {
@@ -116,7 +118,11 @@ Object.assign(coach_works.job_card, {
 			primary_action: async (values) => {
 				await frappe.call({
 					method: `${this.METHODS}.issue_materials`,
-					args: { job_card: frm.doc.name, store: values.store, rows: this.picked(values) },
+					args: {
+						job_card: frm.doc.name,
+						store: values.store,
+						rows: this.picked(values),
+					},
 					freeze: true,
 				});
 				dialog.hide();
@@ -224,17 +230,20 @@ Object.assign(coach_works.job_card, {
 	},
 
 	finish(frm) {
-		frappe.confirm(__("Is {0} finished?", [frappe.utils.escape_html(frm.doc.operation)]), async () => {
-			if (frm.is_dirty()) await frm.save();
-			await frappe.call({
-				method: `${this.METHODS}.finish_operation`,
-				args: { job_card: frm.doc.name },
-				freeze: true,
-				freeze_message: __("Finishing..."),
-			});
-			frappe.show_alert({ message: __("Finished"), indicator: "green" });
-			frm.reload_doc();
-		});
+		frappe.confirm(
+			__("Is {0} finished?", [frappe.utils.escape_html(frm.doc.operation)]),
+			async () => {
+				if (frm.is_dirty()) await frm.save();
+				await frappe.call({
+					method: `${this.METHODS}.finish_operation`,
+					args: { job_card: frm.doc.name },
+					freeze: true,
+					freeze_message: __("Finishing..."),
+				});
+				frappe.show_alert({ message: __("Finished"), indicator: "green" });
+				frm.reload_doc();
+			}
+		);
 	},
 });
 
