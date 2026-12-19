@@ -16,7 +16,16 @@ work store (WIP).
 A material the estimate does not send to the subcontractor (`send_to_subcontractor` = 0) is put
 on the operation's BOM as "sourced by supplier" (production._add_materials). ERPNext leaves it
 off the Subcontracting Order, so it is never sent nor taken from our stock: the subcontractor
-buys it and bills it in their rate.
+buys it and bills it in their rate. A line unticked or lowered in the Send Materials dialog is
+bought by the subcontractor too: at the receipt, the operation's BOM and order are set to what
+was sent (`_subcontractor_bought_the_rest`).
+
+The receipt uses up materials as the BOM says (Buying Settings "Backflush Raw Materials of
+Subcontract Based On" = BOM); Start Work refuses another setting (`require_bom_backflush`).
+
+Shared work stores: several operations (or jobs) can use the same WIP warehouse. The stock checks
+here look at the store as a whole, so another job's stock of the same item in a shared WIP can
+satisfy them; ERPNext's own stock ledger still refuses a real shortage when the receipt posts.
 """
 
 import frappe
@@ -25,6 +34,42 @@ from frappe.utils import cint, flt, nowdate
 
 SERVICE_ITEM = "Subcontract - {0}"
 BY_BOM = "BOM"
+COACH_ROLES = {"Coach Supervisor", "Coach Office", "Coach Manager"}
+
+
+def require_bom_backflush() -> None:
+	"""The receipt must use up materials as the BOM says (see the module notes)."""
+	mode = frappe.db.get_single_value("Buying Settings", "backflush_raw_materials_of_subcontract_based_on")
+	if mode != BY_BOM:
+		frappe.throw(
+			_(
+				"Subcontracting needs one setting first. Ask the manager to open Buying Settings and set "
+				"Backflush Raw Materials of Subcontract Based On to BOM."
+			),
+			title=_("Setting needed"),
+		)
+
+
+def _mapped(mapper, *args):
+	"""Run one ERPNext mapper as Administrator and return its (unsaved) document.
+
+	The mappers check that the user may read the source and create the target
+	(frappe/model/mapper.py:89-98) before any ignore_permissions can apply, so a Coach Supervisor
+	(no Purchase Order rights, which would show rates) is refused there. Only the mapping runs as
+	Administrator; the caller saves the document as the real user, who stays its owner.
+	"""
+	user = frappe.session.user
+	if user != "Administrator":
+		frappe.set_user("Administrator")
+	try:
+		doc = mapper(*args)
+	finally:
+		if frappe.session.user != user:
+			frappe.set_user(user)
+	doc.owner = user
+	for row in doc.get_all_children():
+		row.owner = user
+	return doc
 
 
 # ---------------------------------------------------------------- masters
@@ -101,6 +146,7 @@ def create_orders(job: str, work_order: str, rows: list[dict]) -> list[str]:
 	rows = [row for row in rows or [] if row]
 	if not rows:
 		return []
+	require_bom_backflush()
 
 	from erpnext.buying.doctype.purchase_order.purchase_order import make_subcontracting_order
 	from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
@@ -127,7 +173,7 @@ def create_orders(job: str, work_order: str, rows: list[dict]) -> list[str]:
 		service_item = ensure_service_item(card.operation)
 		ensure_subcontracting_bom(card.finished_good, service_item, card.semi_fg_bom)
 
-		po = make_subcontracting_po(card.name)
+		po = _mapped(make_subcontracting_po, card.name)
 		po.update(
 			{
 				"supplier": row["supplier"],
@@ -145,7 +191,7 @@ def create_orders(job: str, work_order: str, rows: list[dict]) -> list[str]:
 		po.insert()
 		po.submit()
 
-		sco = make_subcontracting_order(po.name)
+		sco = _mapped(make_subcontracting_order, po.name)
 		sco.coach_job = job
 		sco.project = project
 		sco.flags.ignore_permissions = True
@@ -275,6 +321,10 @@ def send_rows(sco) -> list[dict]:
 	return rows
 
 
+def _shown(rows: list[dict]) -> list[dict]:
+	return [{k: row[k] for k in ("item_code", "item_name", "qty", "uom")} for row in rows]
+
+
 def can_receive(sco) -> bool:
 	return sco.docstatus == 1 and sco.status != "Closed" and flt(sco.per_received) < 100
 
@@ -290,6 +340,7 @@ def card_info(jc) -> dict:
 		"supplier_name": sco.supplier_name or sco.supplier,
 		"send_rows": send_rows(sco),
 		"can_receive": can_receive(sco),
+		"not_sent": _shown(not_sent_rows(sco)),
 	}
 
 
@@ -318,6 +369,7 @@ def get_subcontract_plan(job: str) -> list[dict]:
 					"supplier_warehouse": sco.supplier_warehouse,
 					"send_rows": send_rows(sco),
 					"can_receive": can_receive(sco),
+					"not_sent": _shown(not_sent_rows(sco)),
 				}
 			)
 	return plan
@@ -413,6 +465,8 @@ def send_materials(subcontracting_order: str, rows: str | list | None = None) ->
 def receive(subcontracting_order: str) -> str:
 	"""The subcontractor's work is back: submit its Job Card and the Subcontracting Receipt.
 
+	Materials not sent by now were bought by the subcontractor (the dialog lists them first).
+
 	The Job Card is submitted first, so the receipt's output counts as the operation's output
 	(ERPNext only counts submitted cards); the next operation can then be finished. After the last
 	operation the job moves to Quality Check, as with Finish.
@@ -425,8 +479,10 @@ def receive(subcontracting_order: str) -> str:
 	from coach_works.services.stage import advance_stage
 
 	sco = frappe.get_doc("Subcontracting Order", subcontracting_order)
-	sco.check_permission("read")
-	frappe.has_permission("Stock Entry", "create", throw=True)
+	# the people who see the work come back; the Job Cards' write permission is checked below
+	if not (frappe.has_permission("Subcontracting Order", "read") or set(frappe.get_roles()) & COACH_ROLES):
+		frappe.throw_permission_error()
+	require_bom_backflush()
 	if not can_receive(sco):
 		frappe.throw(
 			_("Subcontracting Order {0} is already received or closed").format(frappe.bold(sco.name)),
@@ -440,14 +496,14 @@ def receive(subcontracting_order: str) -> str:
 	for jc in cards:
 		jc.check_permission("write")
 		_refuse_out_of_order(jc)
-	_refuse_unsent(sco)
+	_subcontractor_bought_the_rest(sco)
 
 	for jc in cards:
 		if jc.docstatus == 0:
 			jc.is_paused = 0
 			jc.submit()
 
-	receipt = make_subcontracting_receipt(sco.name)
+	receipt = _mapped(make_subcontracting_receipt, sco.name)
 	for item in receipt.items:
 		item.rejected_qty = 0
 	receipt.coach_job = sco.get("coach_job")
@@ -464,42 +520,81 @@ def receive(subcontracting_order: str) -> str:
 	return receipt.name
 
 
-def _refuse_unsent(sco) -> None:
-	"""Before the receipt: everything it will use up must be at the subcontractor's store."""
+def not_sent_rows(sco) -> list[dict]:
+	"""The order's materials not (fully) sent: the subcontractor buys the rest (`qty`)."""
 	outputs = _outputs(sco)
-	mode = frappe.db.get_single_value("Buying Settings", "backflush_raw_materials_of_subcontract_based_on")
-	if mode != BY_BOM:
-		# ERPNext then uses up only what was sent; the previous output is never sent (it is made
-		# straight into the subcontractor's store), so it would be left there
-		if any(row.rm_item_code in outputs for row in sco.supplied_items):
-			frappe.throw(
-				_(
-					"The earlier work is already at the subcontractor, so it is used up as the BOM says. "
-					"In Buying Settings, set Backflush Raw Materials of Subcontract Based On to BOM."
-				),
-				title=_("Setting needed"),
-			)
-		return
-
-	from erpnext.stock.utils import get_stock_balance
-
-	from coach_works.services.production import _qty
-
-	need = {}
+	rows = []
 	for row in sco.supplied_items:
 		if row.rm_item_code in outputs:
 			continue
-		need[row.rm_item_code] = need.get(row.rm_item_code, 0.0) + max(
-			flt(row.required_qty) - flt(row.consumed_qty), 0
+		# total_supplied_qty is already net of returns (stock_entry.py:5697)
+		sent = max(flt(row.total_supplied_qty) - flt(row.consumed_qty), 0)
+		needed = max(flt(row.required_qty) - flt(row.consumed_qty), 0)
+		if sent + 1e-9 < needed:
+			rows.append(
+				{
+					"name": row.name,
+					"item_code": row.rm_item_code,
+					"item_name": frappe.get_cached_value("Item", row.rm_item_code, "item_name")
+					or row.rm_item_code,
+					"qty": needed - sent,
+					"sent": sent,
+					"uom": row.stock_uom,
+					"reference_name": row.reference_name,
+					"bom_detail_no": row.bom_detail_no,
+				}
+			)
+	return rows
+
+
+def _subcontractor_bought_the_rest(sco) -> None:
+	"""What was not sent is bought by the subcontractor: the receipt must not take it from us.
+
+	The receipt uses up the BOM quantities (subcontracting_receipt.py:862, filtered on
+	`sourced_by_supplier`), so the operation's own job BOM row is set to what was sent: a line
+	not sent at all becomes "sourced by supplier", a lowered one gets the sent quantity. The
+	order's required quantity follows, and with it the store's reserved quantity and the Work
+	Order's subcontracted quantity. Only the job's generated BOMs (items BW-...) are changed.
+	"""
+	rows = not_sent_rows(sco)
+	if not rows:
+		return
+	items = {item.name: item for item in sco.items}
+	for row in rows:
+		item = items.get(row["reference_name"])
+		if not item or item.include_exploded_items:
+			frappe.throw(
+				_("{0} was not sent, and this order cannot change. Send it first.").format(
+					frappe.bold(row["item_name"])
+				),
+				title=_("Materials not sent"),
+			)
+		bom_item = frappe.db.get_value(
+			"BOM Item", row["bom_detail_no"], ["parent", "conversion_factor"], as_dict=True
 		)
-	short = []
-	for item_code, qty in need.items():
-		have = max(flt(get_stock_balance(item_code, sco.supplier_warehouse)), 0)
-		if have + 1e-9 < qty:
-			name = frappe.get_cached_value("Item", item_code, "item_name") or item_code
-			short.append(_("{0}: send {1} more").format(name, _qty(qty - have)))
-	if short:
-		frappe.throw(
-			_("Send these to the subcontractor first:") + "<br>" + "<br>".join(short),
-			title=_("Materials not sent"),
+		bom = bom_item and frappe.db.get_value("BOM", bom_item.parent, ["item", "quantity"], as_dict=True)
+		if not bom or not (bom.item or "").startswith("BW-"):
+			frappe.throw(
+				_("{0} was not sent, and this order's BOM is not a job's own. Send it first.").format(
+					frappe.bold(row["item_name"])
+				),
+				title=_("Materials not sent"),
+			)
+		fg_qty = flt(item.qty) - flt(item.received_qty)
+		if row["sent"] <= 1e-9:
+			frappe.db.set_value("BOM Item", row["bom_detail_no"], "sourced_by_supplier", 1)
+		else:
+			stock_qty = row["sent"] * (flt(bom.quantity) or 1) / fg_qty
+			frappe.db.set_value(
+				"BOM Item",
+				row["bom_detail_no"],
+				{"stock_qty": stock_qty, "qty": stock_qty / (flt(bom_item.conversion_factor) or 1)},
+			)
+		consumed = flt(frappe.db.get_value("Subcontracting Order Supplied Item", row["name"], "consumed_qty"))
+		frappe.db.set_value(
+			"Subcontracting Order Supplied Item", row["name"], "required_qty", consumed + row["sent"]
 		)
+
+	sco.reload()
+	sco.update_reserved_qty_for_subcontracting()
+	sco.update_subcontracted_qty_in_work_orders()

@@ -140,6 +140,8 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 
 	steps = _apply_plan(doc, frappe.parse_json(plan) if isinstance(plan, str) else plan or [])
 	require_subcontract_suppliers(doc)
+	if any(step.execution == SUBCONTRACT for step in steps):
+		subcontract.require_bom_backflush()
 
 	settings = frappe.get_single("Coach Works Settings")
 	company = settings.company or frappe.defaults.get_user_default("Company")

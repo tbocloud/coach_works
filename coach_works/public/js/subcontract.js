@@ -89,11 +89,23 @@ Object.assign(coach_works.subcontract, {
 	},
 
 	receive(order, on_done) {
+		const esc = frappe.utils.escape_html;
+		let text = __("Has {0} come back from {1}?", [
+			esc(order.operation || ""),
+			esc(order.supplier_name || ""),
+		]);
+		const bought = order.not_sent || [];
+		if (bought.length) {
+			text +=
+				"<br><br>" +
+				__("These were not sent, so the subcontractor bought them:") +
+				"<br>" +
+				bought
+					.map((row) => `${esc(row.item_name)}: ${flt(row.qty)} ${esc(row.uom || "")}`)
+					.join("<br>");
+		}
 		frappe.confirm(
-			__("Has {0} come back from {1}?", [
-				frappe.utils.escape_html(order.operation || ""),
-				frappe.utils.escape_html(order.supplier_name || ""),
-			]),
+			text,
 			async () => {
 				await frappe.call({
 					method: `${this.METHODS}.receive`,
