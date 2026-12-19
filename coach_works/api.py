@@ -7,6 +7,8 @@ Coach Supervisor gets no invoice or payment figures, and only a Coach Manager ge
 import frappe
 from frappe.utils import flt, get_first_day, getdate, nowdate
 
+from coach_works.services.quality import READY_STAGE
+
 ADVANCE_SHARE = 0.6  # the 60% advance of the Coach Works 60-20-20 payment terms
 MARGIN_ROLE = "Coach Manager"
 WARRANTY = "Warranty Service"
@@ -45,6 +47,7 @@ def get_dashboard_data() -> dict:
 		"this_month": this_month(month_start, today),
 		"margin_this_month": margin_this_month(month_start, today),
 		"by_vehicle_type": by_vehicle_type(),
+		"ready_stage": READY_STAGE,
 	}
 
 
@@ -83,10 +86,17 @@ def late_jobs(open_jobs: list, today) -> list[dict]:
 
 
 def advance_pending(open_jobs: list) -> list[dict]:
-	"""Submitted job orders whose payments so far are below the 60% advance."""
+	"""Submitted job orders whose payments so far are below the 60% advance.
+
+	The amounts (total, received, advance_due, short_by) are left out for a user who cannot read
+	invoices and payments, such as a Coach Supervisor: they see which orders wait, not the money.
+	"""
 	jobs = {job.sales_order: job for job in open_jobs if job.sales_order}
 	if not jobs or not frappe.has_permission("Sales Order", "read"):
 		return []
+	show_money = frappe.has_permission("Sales Invoice", "read") and frappe.has_permission(
+		"Payment Entry", "read"
+	)
 	orders = frappe.get_list(
 		"Sales Order",
 		filters={"name": ("in", list(jobs)), "docstatus": 1, "status": ("not in", ("Closed", "Completed"))},
@@ -101,20 +111,22 @@ def advance_pending(open_jobs: list) -> list[dict]:
 		received = max(flt(order.advance_paid), flt(job.advance_received))
 		due = flt(total * ADVANCE_SHARE, 2)
 		if flt(received, 2) < due:
-			pending.append(
-				{
-					"sales_order": order.name,
-					"coach_job": job.name,
-					"customer": order.customer,
-					"vehicle": job.vehicle,
-					"total": total,
-					"received": flt(received, 2),
-					"advance_due": due,
-					"short_by": flt(due - received, 2),
-				}
-			)
-	pending.sort(key=lambda row: row["short_by"], reverse=True)
-	return pending
+			row = {
+				"sales_order": order.name,
+				"coach_job": job.name,
+				"customer": order.customer,
+				"vehicle": job.vehicle,
+			}
+			if show_money:
+				row.update(
+					total=total,
+					received=flt(received, 2),
+					advance_due=due,
+					short_by=flt(due - received, 2),
+				)
+			pending.append((flt(due - received, 2), row))
+	pending.sort(key=lambda pair: pair[0], reverse=True)
+	return [row for _short_by, row in pending]
 
 
 def unpaid_invoices(today) -> list[dict]:

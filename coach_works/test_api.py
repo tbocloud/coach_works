@@ -11,7 +11,16 @@ from coach_works.tests.factory import (
 	setup_coach_settings,
 )
 
-KEYS = {"stages", "late", "advance_pending", "to_collect", "this_month", "margin_this_month"}
+KEYS = {
+	"stages",
+	"late",
+	"advance_pending",
+	"to_collect",
+	"this_month",
+	"margin_this_month",
+	"by_vehicle_type",
+}
+MONEY_KEYS = {"total", "received", "advance_due", "short_by"}
 
 
 class TestDashboard(ERPNextTestSuite):
@@ -59,6 +68,7 @@ class TestDashboard(ERPNextTestSuite):
 
 	def test_margin_hidden_for_supervisor(self):
 		make_coach_job()
+		_ordered, _estimate, sales_order = make_ordered_job()
 		self.addCleanup(frappe.set_user, "Administrator")
 
 		manager = make_user("dashboard.manager@example.com", ["Coach Manager"])
@@ -74,3 +84,7 @@ class TestDashboard(ERPNextTestSuite):
 		self.assertIsNone(data["this_month"]["invoiced"])
 		self.assertIsNone(data["this_month"]["received"])
 		self.assertTrue(data["stages"])
+		# the order still shows as waiting for its advance, but without any amounts
+		self.assertIn(sales_order, [row["sales_order"] for row in data["advance_pending"]])
+		for row in data["advance_pending"]:
+			self.assertFalse(MONEY_KEYS & set(row), row)

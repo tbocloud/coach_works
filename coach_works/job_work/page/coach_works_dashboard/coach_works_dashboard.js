@@ -39,7 +39,7 @@ class CoachWorksDashboard {
 	render(d) {
 		const today = frappe.datetime.get_today();
 		const open_jobs = d.stages.reduce((sum, s) => sum + s.count, 0);
-		const ready = (d.stages.find((s) => s.stage === "Ready") || {}).count || 0;
+		const ready = (d.stages.find((s) => s.stage === d.ready_stage) || {}).count || 0;
 		const to_collect = d.to_collect.reduce((sum, r) => sum + r.outstanding, 0);
 
 		this.$body.html(`
@@ -49,7 +49,7 @@ class CoachWorksDashboard {
 				})}
 				${this.tile(__("Ready for delivery"), ready, __("Call the customer"), ["List", "Coach Job"], {
 					status: "Open",
-					stage: "Ready",
+					stage: d.ready_stage,
 				})}
 				${this.tile(
 					__("Late jobs"),
@@ -59,13 +59,21 @@ class CoachWorksDashboard {
 					{ status: "Open", promised_date: ["<", today] },
 					d.late.length ? "text-danger" : ""
 				)}
-				${this.tile(
-					__("To collect"),
-					this.money(to_collect),
-					__("Unpaid job invoices"),
-					["List", "Sales Invoice"],
-					{ docstatus: 1, outstanding_amount: [">", 0], coach_job: ["is", "set"] }
-				)}
+				${
+					frappe.model.can_read("Sales Invoice")
+						? this.tile(
+								__("To collect"),
+								this.money(to_collect),
+								__("Unpaid job invoices"),
+								["List", "Sales Invoice"],
+								{
+									docstatus: 1,
+									outstanding_amount: [">", 0],
+									coach_job: ["is", "set"],
+								}
+						  )
+						: ""
+				}
 			</div>
 
 			<div class="cwd-split">
@@ -209,7 +217,7 @@ class CoachWorksDashboard {
 				],
 				render: (r) => `
 					<div>${job_link(r.coach_job)} <span class="text-muted">${esc(r.customer || "")}</span></div>
-					<span>${__("{0} short", [this.money(r.short_by)])}</span>`,
+					${r.short_by === undefined ? "" : `<span>${__("{0} short", [this.money(r.short_by)])}</span>`}`,
 			},
 		];
 		if (frappe.model.can_read("Sales Invoice")) {
