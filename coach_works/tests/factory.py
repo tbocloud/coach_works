@@ -4,9 +4,11 @@ The make_* builders for masters (workstation, operation, customer, item) reuse a
 exists. `make_stock_item` posts a new stock receipt on every call when `qty` is given.
 """
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
-from frappe.utils import nowdate
+from frappe.utils import get_datetime, nowdate
 
 from coach_works.install import BUILD_ITEM_GROUP, sync_item_group
 
@@ -294,11 +296,18 @@ def make_additional_quotation(job, quote_lines: list | None = None):
 	return frappe.get_doc("Build Estimate", estimate.name), quotation
 
 
-def finish_job(job: str, workers: dict | None = None, store: str = "Stores - _TC") -> str:
-	"""Start an ordered job's work and finish BUILD_OPERATIONS in order, one hour each.
+def finish_job(
+	job: str,
+	workers: dict | None = None,
+	store: str = "Stores - _TC",
+	hours: dict | None = None,
+	start: str = "2026-12-01 08:00:00",
+) -> str:
+	"""Start an ordered job's work and finish BUILD_OPERATIONS in order, one after the other.
 
-	`workers` maps an operation to the Employee who logs its time. The job ends in Quality Check.
-	Returns the Work Order.
+	`workers` maps an operation to the Employee who logs its time. `hours` maps an operation to
+	the hours logged on it (59 minutes when not given). The first log starts at `start`, each next
+	one a minute after the last ended. The job ends in Quality Check. Returns the Work Order.
 	"""
 	from coach_works.services.production import finish_operation, get_start_plan, issue_materials, start_work
 
@@ -310,21 +319,28 @@ def finish_job(job: str, workers: dict | None = None, store: str = "Stores - _TC
 			"Job Card", filters={"work_order": work_order}, fields=["name", "operation"]
 		)
 	}
-	for hour, (operation, _workstation) in enumerate(BUILD_OPERATIONS, start=8):
+	hours = hours or {}
+	from_time = get_datetime(start)
+	for position, (operation, _workstation) in enumerate(BUILD_OPERATIONS):
 		card = cards[operation]
-		if hour > 8:  # Start Work issued the first operation's materials
+		if position:  # Start Work issued the first operation's materials
 			issue_materials(card, store)
+		if operation in hours:
+			to_time = from_time + timedelta(hours=hours[operation])
+		else:
+			to_time = from_time + timedelta(minutes=59)
 		doc = frappe.get_doc("Job Card", card)
 		doc.append(
 			"time_logs",
 			{
-				"from_time": f"2026-12-01 {hour:02d}:00:00",
-				"to_time": f"2026-12-01 {hour:02d}:59:00",
+				"from_time": from_time.strftime("%Y-%m-%d %H:%M:%S"),
+				"to_time": to_time.strftime("%Y-%m-%d %H:%M:%S"),
 				"employee": workers.get(operation),
 			},
 		)
 		doc.save()
 		finish_operation(card)
+		from_time = to_time + timedelta(minutes=1)
 	return work_order
 
 
