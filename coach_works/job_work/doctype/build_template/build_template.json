@@ -1,0 +1,176 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "template_name",
+  "vehicle_type",
+  "chassis_model",
+  "column_break_1",
+  "standard_price",
+  "qc_template",
+  "disabled",
+  "section_operations",
+  "operations",
+  "section_materials",
+  "materials",
+  "section_quote",
+  "quote_lines"
+ ],
+ "fields": [
+  {
+   "fieldname": "template_name",
+   "fieldtype": "Data",
+   "label": "Template Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "vehicle_type",
+   "fieldtype": "Link",
+   "label": "Vehicle Type",
+   "options": "Vehicle Type",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "chassis_model",
+   "fieldtype": "Data",
+   "label": "Chassis Model"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "standard_price",
+   "fieldtype": "Currency",
+   "label": "Standard Price",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "qc_template",
+   "fieldtype": "Link",
+   "label": "QC Template",
+   "options": "Quality Inspection Template"
+  },
+  {
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled"
+  },
+  {
+   "fieldname": "section_operations",
+   "fieldtype": "Section Break",
+   "label": "Operations"
+  },
+  {
+   "fieldname": "operations",
+   "fieldtype": "Table",
+   "label": "Operations",
+   "options": "Build Estimate Operation"
+  },
+  {
+   "fieldname": "section_materials",
+   "fieldtype": "Section Break",
+   "label": "Materials"
+  },
+  {
+   "fieldname": "materials",
+   "fieldtype": "Table",
+   "label": "Materials",
+   "options": "Build Estimate Material"
+  },
+  {
+   "fieldname": "section_quote",
+   "fieldtype": "Section Break",
+   "label": "Quotation Lines"
+  },
+  {
+   "fieldname": "quote_lines",
+   "fieldtype": "Table",
+   "label": "Quotation Lines",
+   "options": "Build Estimate Quote Line"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-19 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Build Template",
+ "owner": "Administrator",
+ "states": [],
+ "autoname": "field:template_name",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Coach Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Coach Office",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Coach Supervisor",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Coach Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Coach Office",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  }
+ ],
+ "quick_entry": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "search_fields": "vehicle_type,chassis_model"
+}

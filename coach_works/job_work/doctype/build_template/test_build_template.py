@@ -35,7 +35,9 @@ class TestBuildTemplate(ERPNextTestSuite):
 		self.assertEqual(doc.materials[0].amount, 100)
 
 	def test_material_operation_must_exist(self):
-		other = make_operation("_Test Coach Other Op", make_workstation("_Test Coach WS", "Work In Progress - _TC"))
+		other = make_operation(
+			"_Test Coach Other Op", make_workstation("_Test Coach WS", "Work In Progress - _TC")
+		)
 		doc = make_template(
 			materials=[{"operation": other, "item_code": make_stock_item("_Test Coach Plate"), "qty": 1}]
 		)

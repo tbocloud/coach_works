@@ -1,0 +1,71 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "item_code",
+  "description",
+  "qty",
+  "rate",
+  "price_includes_gst",
+  "price_display",
+  "is_body_work"
+ ],
+ "fields": [
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Qty",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "label": "Rate",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "price_includes_gst",
+   "fieldtype": "Check",
+   "label": "Price Includes GST"
+  },
+  {
+   "fieldname": "price_display",
+   "fieldtype": "Select",
+   "label": "Price Display",
+   "options": "Priced\nTo Be Supplied\nAt Actual",
+   "default": "Priced"
+  },
+  {
+   "fieldname": "is_body_work",
+   "fieldtype": "Check",
+   "label": "Is Body Work",
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-19 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Build Estimate Quote Line",
+ "owner": "Administrator",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}
