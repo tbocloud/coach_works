@@ -405,20 +405,54 @@ def enable_perpetual_inventory(testcase, company: str = COMPANY) -> None:
 	are cleared again after the test's rollback.
 	"""
 	accounts = {"enable_perpetual_inventory": 1}
-	for field, account_type in (
-		("default_inventory_account", "Stock"),
-		("stock_adjustment_account", "Stock Adjustment"),
+	for field, account_name, account_type, root_type in (
+		("default_inventory_account", "Stock In Hand", "Stock", "Asset"),
+		("stock_adjustment_account", "Stock Adjustment", "Stock Adjustment", "Expense"),
 	):
 		if not frappe.db.get_value("Company", company, field):
-			accounts[field] = frappe.db.get_value(
-				"Account", {"company": company, "account_type": account_type, "is_group": 0}, "name"
-			)
+			accounts[field] = _leaf_account_of_type(company, account_name, account_type, root_type)
 	frappe.db.set_value("Company", company, accounts)
 	_clear_perpetual_inventory_cache(company)
 	testcase.addCleanup(_clear_perpetual_inventory_cache, company)
 
 
+def _leaf_account_of_type(company: str, account_name: str, account_type: str, root_type: str) -> str:
+	"""A leaf account of `account_type` for the company: an existing one, else `<account_name> - <abbr>`.
+
+	The test chart does not always carry one, so it is made under the company's last group of
+	`root_type` when missing. Never returns None.
+	"""
+	found = frappe.db.get_value(
+		"Account", {"company": company, "account_type": account_type, "is_group": 0}, "name"
+	)
+	if found:
+		return found
+	abbr = frappe.get_cached_value("Company", company, "abbr")
+	full_name = f"{account_name} - {abbr}"
+	if frappe.db.exists("Account", full_name):
+		if frappe.db.get_value("Account", full_name, "is_group"):
+			frappe.throw(f"{full_name} is a group, it cannot be the {account_type} account")
+		frappe.db.set_value("Account", full_name, "account_type", account_type)
+		return full_name
+	parent = frappe.db.get_value(
+		"Account",
+		{"company": company, "root_type": root_type, "is_group": 1},
+		"name",
+		order_by="lft desc",
+	)
+	frappe.get_doc(
+		{
+			"doctype": "Account",
+			"account_name": account_name,
+			"company": company,
+			"parent_account": parent,
+			"account_type": account_type,
+		}
+	).insert()
+	return full_name
+
+
 def _clear_perpetual_inventory_cache(company: str) -> None:
 	frappe.clear_document_cache("Company", company)
 	(getattr(frappe.local, "enable_perpetual_inventory", None) or {}).pop(company, None)
-	frappe.flags.warehouse_account_map = None
+	frappe.flags.pop("warehouse_account_map", None)
