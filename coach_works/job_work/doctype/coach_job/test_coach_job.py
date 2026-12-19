@@ -175,3 +175,43 @@ class TestCoachJob(ERPNextTestSuite):
 		job = make_coach_job()
 		job.customer = other
 		self.assertRaises(frappe.ValidationError, job.save)
+
+
+class TestMakeEstimate(ERPNextTestSuite):
+	def test_make_estimate_moves_stage_and_fills_template(self):
+		from coach_works.job_work.doctype.coach_job.coach_job import make_estimate
+
+		ws = make_workstation("_Test Coach WS", "Work In Progress - _TC", 100)
+		op = make_operation("_Test Coach Op", ws)
+		template = frappe.get_doc(
+			{
+				"doctype": "Build Template",
+				"template_name": "_Test Job Template",
+				"operations": [{"operation": op, "workstation": ws, "planned_hours": 6}],
+				"quote_lines": [{"description": "Body work", "qty": 1, "rate": 1000, "is_body_work": 1}],
+			}
+		).insert()
+		job = make_coach_job(build_template=template.name)
+		self.assertEqual(job.stage, "Enquiry")
+
+		name = make_estimate(job.name)
+		job.reload()
+		self.assertEqual(job.stage, "Estimating")
+
+		estimate = frappe.get_doc("Build Estimate", name)
+		self.assertEqual(estimate.coach_job, job.name)
+		self.assertEqual(estimate.estimate_type, "Initial")
+		self.assertEqual(estimate.build_template, template.name)
+		self.assertEqual(estimate.operations[0].planned_hours, 6)
+		self.assertEqual(estimate.quote_lines[0].description, "Body work")
+
+	def test_additional_estimate_leaves_stage_alone(self):
+		from coach_works.job_work.doctype.coach_job.coach_job import make_estimate
+		from coach_works.services.stage import set_stage
+
+		job = make_coach_job()
+		set_stage(job.name, "In Work")
+		name = make_estimate(job.name, "Additional")
+		job.reload()
+		self.assertEqual(job.stage, "In Work")
+		self.assertEqual(frappe.db.get_value("Build Estimate", name, "estimate_type"), "Additional")
