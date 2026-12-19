@@ -103,3 +103,25 @@ def update_job_money(job: str) -> None:
 		total, rounded = frappe.db.get_value("Sales Order", order, ["grand_total", "rounded_total"])
 		values["balance_due"] = (rounded or total or 0) - received
 	frappe.db.set_value("Coach Job", job, values, update_modified=False)
+
+
+def job_card_before_insert(doc, method=None):
+	"""A Job Card of a job's Work Order carries the job, its supervisor and its own operation's WIP.
+
+	ERPNext gives every Job Card the Work Order's WIP; with semi-finished goods tracked, each
+	operation has its own WIP on its Work Order Operation row, so that one is used instead.
+	"""
+	if not doc.work_order:
+		return
+	order = frappe.db.get_value(
+		"Work Order", doc.work_order, ["coach_job", "project", "track_semi_finished_goods"], as_dict=True
+	)
+	if not order or not order.coach_job:
+		return
+	doc.coach_job = order.coach_job
+	doc.project = doc.project or order.project
+	doc.coach_supervisor = frappe.db.get_value("Coach Job", order.coach_job, "supervisor")
+	if order.track_semi_finished_goods and doc.operation_id:
+		wip = frappe.db.get_value("Work Order Operation", doc.operation_id, "wip_warehouse")
+		if wip:
+			doc.wip_warehouse = wip

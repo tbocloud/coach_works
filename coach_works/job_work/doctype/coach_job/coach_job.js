@@ -3,6 +3,7 @@ frappe.provide("coach_works.coach_job");
 Object.assign(coach_works.coach_job, {
 	METHODS: "coach_works.job_work.doctype.coach_job.coach_job",
 	STAGE_METHODS: "coach_works.services.stage",
+	PRODUCTION_METHODS: "coach_works.services.production",
 	MANAGER_ROLES: ["Coach Manager", "System Manager"],
 
 	/*
@@ -25,6 +26,11 @@ Object.assign(coach_works.coach_job, {
 			label: "Make Estimate",
 			show: () => frappe.model.can_create("Build Estimate"),
 			action: (frm) => coach_works.coach_job.make_estimate(frm),
+		},
+		Ordered: {
+			label: "Start Work",
+			show: () => frappe.model.can_create("Work Order"),
+			action: (frm) => coach_works.coach_job.start_work(frm),
 		},
 	},
 
@@ -93,6 +99,125 @@ Object.assign(coach_works.coach_job, {
 			freeze: true,
 		});
 		frappe.set_route("Form", "Build Estimate", message);
+	},
+
+	async start_work(frm) {
+		if (frm.is_dirty()) await frm.save();
+		const [plan, stores] = await Promise.all([
+			frappe.call({
+				method: `${this.PRODUCTION_METHODS}.get_start_plan`,
+				args: { job: frm.doc.name },
+				freeze: true,
+			}),
+			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
+		]).then((replies) => replies.map((r) => r.message));
+
+		const dialog = new frappe.ui.Dialog({
+			title: __("Start Work"),
+			size: "extra-large",
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "help",
+					options: `<p>${__("Check where each job will be done, then press Start.")}</p>`,
+				},
+				{
+					fieldtype: "Table",
+					fieldname: "plan",
+					label: __("Jobs"),
+					cannot_add_rows: true,
+					cannot_delete_rows: true,
+					in_place_edit: true,
+					data: plan.map((row) => ({ ...row, plan_idx: row.idx })),
+					fields: [
+						{
+							fieldtype: "Data",
+							fieldname: "operation",
+							label: __("Job"),
+							read_only: 1,
+							in_list_view: 1,
+							columns: 2,
+						},
+						{
+							fieldtype: "Link",
+							fieldname: "workstation",
+							options: "Workstation",
+							label: __("Where"),
+							reqd: 1,
+							in_list_view: 1,
+							columns: 2,
+							onchange() {
+								coach_works.coach_job.fill_wip(dialog, this.doc);
+							},
+						},
+						{
+							fieldtype: "Link",
+							fieldname: "wip_warehouse",
+							options: "Warehouse",
+							label: __("Work Store"),
+							reqd: 1,
+							in_list_view: 1,
+							columns: 2,
+							get_query: () => ({ filters: { is_group: 0 } }),
+						},
+						{
+							fieldtype: "Select",
+							fieldname: "execution",
+							options: "In-house\nSubcontract",
+							label: __("Done By"),
+							in_list_view: 1,
+							columns: 2,
+						},
+						{
+							fieldtype: "Link",
+							fieldname: "supplier",
+							options: "Supplier",
+							label: __("Subcontractor"),
+							in_list_view: 1,
+							columns: 2,
+						},
+						{ fieldtype: "Int", fieldname: "plan_idx", hidden: 1 },
+					],
+				},
+				{
+					fieldtype: "Select",
+					fieldname: "store",
+					label: __("Take Materials From"),
+					options: stores.stores,
+					default: stores.default,
+					reqd: 1,
+				},
+			],
+			primary_action_label: __("Start"),
+			primary_action: async (values) => {
+				const rows = (values.plan || []).map((row) => ({
+					idx: row.plan_idx,
+					workstation: row.workstation,
+					wip_warehouse: row.wip_warehouse,
+					execution: row.execution,
+					supplier: row.supplier,
+				}));
+				await frappe.call({
+					method: `${this.PRODUCTION_METHODS}.start_work`,
+					args: { job: frm.doc.name, plan: rows, store: values.store },
+					freeze: true,
+					freeze_message: __("Starting work..."),
+				});
+				dialog.hide();
+				frappe.show_alert({ message: __("Work started"), indicator: "green" });
+				frm.reload_doc();
+			},
+		});
+		dialog.show();
+	},
+
+	async fill_wip(dialog, row) {
+		if (!row || !row.workstation) return;
+		const { message } = await frappe.db.get_value("Workstation", row.workstation, "warehouse");
+		if (message && message.warehouse) {
+			row.wip_warehouse = message.warehouse;
+			dialog.fields_dict.plan.grid.refresh();
+		}
 	},
 
 	add_job_buttons(frm) {

@@ -32,6 +32,7 @@ doc_events = {
 		"on_cancel": "coach_works.events.sales_order_on_cancel",
 	},
 	"Sales Invoice": {"before_validate": "coach_works.events.sales_invoice_before_validate"},
+	"Job Card": {"before_insert": "coach_works.events.job_card_before_insert"},
 	"Payment Entry": {
 		"on_submit": "coach_works.events.payment_entry_on_submit",
 		"on_cancel": "coach_works.events.payment_entry_on_cancel",
