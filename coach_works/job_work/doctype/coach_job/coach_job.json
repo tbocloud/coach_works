@@ -191,6 +191,7 @@
    "fieldtype": "Link",
    "label": "Project",
    "options": "Project",
+   "read_only": 1,
    "no_copy": 1
   },
   {
@@ -203,14 +204,16 @@
    "fieldtype": "Currency",
    "label": "Advance Received",
    "read_only": 1,
-   "no_copy": 1
+   "no_copy": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "balance_due",
    "fieldtype": "Currency",
    "label": "Balance Due",
    "read_only": 1,
-   "no_copy": 1
+   "no_copy": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "delivered_on",
@@ -251,7 +254,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-19 20:00:00.000000",
+ "modified": "2026-12-20 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Coach Job",

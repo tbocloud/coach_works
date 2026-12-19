@@ -205,7 +205,10 @@ class CoachWorksDashboard {
 				}</span></div>
 					<span class="text-danger">${__("{0} days late", [j.days_late])}</span>`,
 			},
-			{
+		];
+		// a supervisor cannot read Sales Orders: what the customers owe is not theirs to chase
+		if (frappe.model.can_read("Sales Order")) {
+			sections.push({
 				label: __("Waiting for advance"),
 				rows: d.advance_pending,
 				empty: __("All advances received."),
@@ -218,8 +221,8 @@ class CoachWorksDashboard {
 				render: (r) => `
 					<div>${job_link(r.coach_job)} <span class="text-muted">${esc(r.customer || "")}</span></div>
 					${r.short_by === undefined ? "" : `<span>${__("{0} short", [this.money(r.short_by)])}</span>`}`,
-			},
-		];
+			});
+		}
 		if (frappe.model.can_read("Sales Invoice")) {
 			sections.push({
 				label: __("Money to collect"),

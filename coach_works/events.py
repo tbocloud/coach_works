@@ -302,12 +302,11 @@ def job_card_onload(doc, method=None):
 	if not doc.get("coach_job") or doc.docstatus != 0:
 		return
 	from coach_works.services.production import issue_rows, wip_rows
+	from coach_works.services.subcontract import card_info, may_handle_orders
 
 	in_wip = [{k: v for k, v in row.items() if k != "job_card_items"} for row in wip_rows(doc)]
 	info = {"issue_rows": issue_rows(doc), "wip_rows": in_wip}
-	if doc.is_subcontracted and frappe.has_permission("Subcontracting Order", "read"):
-		from coach_works.services.subcontract import card_info
-
+	if doc.is_subcontracted and may_handle_orders():
 		info["subcontract"] = card_info(doc)
 	doc.set_onload("coach_works", info)
 

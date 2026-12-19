@@ -61,7 +61,7 @@ PERMISSIONS = {
 	"Coach Supervisor": {
 		**dict.fromkeys(["Work Order", "Job Card", "Stock Entry", "Quality Inspection"], WORK),
 		**dict.fromkeys(
-			[*LOOKUPS, *QC_LOOKUPS, "Employee", "Project", "Customer", "Sales Order", "Subcontracting Order"],
+			[*LOOKUPS, *QC_LOOKUPS, "Employee", "Project", "Customer"],
 			READ,
 		),
 	},
@@ -73,9 +73,20 @@ PERMISSIONS = {
 }
 
 
+# rights an earlier version granted and that are taken back: a supervisor sees no prices
+# (Sales Order, Subcontracting Order); the subcontract buttons work without the read right
+REVOKED = {"Coach Supervisor": ["Sales Order", "Subcontracting Order"]}
+
+
 def sync_role_permissions():
-	"""Grant each Coach role its permlevel 0 rights; safe to run again."""
+	"""Grant each Coach role its permlevel 0 rights, and take back REVOKED ones; safe to run again."""
 	from frappe.permissions import add_permission, update_permission_property
+
+	for role, doctypes in REVOKED.items():
+		for doctype in doctypes:
+			if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role}):
+				frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": role})
+				frappe.clear_cache(doctype=doctype)
 
 	for role, grants in PERMISSIONS.items():
 		for doctype, ptypes in grants.items():

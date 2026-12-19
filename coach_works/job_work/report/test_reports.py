@@ -239,3 +239,10 @@ class TestReports(ERPNextTestSuite):
 		with self.assertRaises(frappe.PermissionError):
 			job_profitability.execute({})
 		self.assertTrue(frappe.get_doc("Report", "Worker Quality").is_permitted())
+		# what the customer paid and owes is for the office and the manager only
+		columns, _data = ready_for_delivery.execute({})
+		self.assertFalse({column["fieldname"] for column in columns} & set(ready_for_delivery.MONEY_FIELDS))
+
+		frappe.set_user("Administrator")
+		columns, _data = ready_for_delivery.execute({})
+		self.assertTrue(set(ready_for_delivery.MONEY_FIELDS) <= {column["fieldname"] for column in columns})

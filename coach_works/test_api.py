@@ -73,7 +73,11 @@ class TestDashboard(ERPNextTestSuite):
 
 		manager = make_user("dashboard.manager@example.com", ["Coach Manager"])
 		frappe.set_user(manager)
-		self.assertIsNotNone(get_dashboard_data()["margin_this_month"])
+		data = get_dashboard_data()
+		self.assertIsNotNone(data["margin_this_month"])
+		# the manager sees the order waiting for its advance, with the amounts
+		row = next(r for r in data["advance_pending"] if r["sales_order"] == sales_order)
+		self.assertTrue(MONEY_KEYS <= set(row), row)
 
 		supervisor = make_user("dashboard.supervisor@example.com", ["Coach Supervisor"])
 		frappe.set_user(supervisor)
@@ -84,7 +88,5 @@ class TestDashboard(ERPNextTestSuite):
 		self.assertIsNone(data["this_month"]["invoiced"])
 		self.assertIsNone(data["this_month"]["received"])
 		self.assertTrue(data["stages"])
-		# the order still shows as waiting for its advance, but without any amounts
-		self.assertIn(sales_order, [row["sales_order"] for row in data["advance_pending"]])
-		for row in data["advance_pending"]:
-			self.assertFalse(MONEY_KEYS & set(row), row)
+		# a supervisor cannot read Sales Orders, so no order shows as waiting for its advance
+		self.assertEqual(data["advance_pending"], [])

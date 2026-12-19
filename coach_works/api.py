@@ -1,7 +1,7 @@
 """Numbers for the Coach Works dashboard page, in one read-only round trip.
 
 Everything is read with `frappe.get_list`, so each user sees only what their role may read: a
-Coach Supervisor gets no invoice or payment figures, and only a Coach Manager gets the margin.
+Coach Supervisor gets no order, invoice or payment figures, and only a Coach Manager gets the margin.
 """
 
 import frappe
@@ -88,8 +88,8 @@ def late_jobs(open_jobs: list, today) -> list[dict]:
 def advance_pending(open_jobs: list) -> list[dict]:
 	"""Submitted job orders whose payments so far are below the 60% advance.
 
-	The amounts (total, received, advance_due, short_by) are left out for a user who cannot read
-	invoices and payments, such as a Coach Supervisor: they see which orders wait, not the money.
+	Empty for a user who cannot read Sales Orders (a Coach Supervisor). The amounts (total,
+	received, advance_due, short_by) are left out for a user who cannot read invoices and payments.
 	"""
 	jobs = {job.sales_order: job for job in open_jobs if job.sales_order}
 	if not jobs or not frappe.has_permission("Sales Order", "read"):

@@ -83,8 +83,18 @@ class TestAccess(ERPNextTestSuite):
 		self.assertNotIn("Coach Supervisor", roles)
 		self.assertNotIn("Coach Worker", roles)
 
+	def test_supervisor_cannot_read_orders_or_job_money(self):
+		frappe.set_user(self.supervisor_user)
+		for doctype in ("Sales Order", "Subcontracting Order"):
+			self.assertFalse(frappe.has_permission(doctype, "read"), doctype)
+		# what the customer paid and owes is permlevel 1 on the job
+		self.assertNotIn(1, frappe.get_meta("Coach Job").get_permlevel_access("read"))
+		job = frappe.get_list("Coach Job", fields=["name", "advance_received", "balance_due"], limit=1)[0]
+		self.assertNotIn("advance_received", job)
+		self.assertNotIn("balance_due", job)
+
 	def test_supervisor_cannot_move_row_to_self_logging_worker(self):
-		other_user, other = make_worker("Coach Test Other", ["Coach Worker"])
+		_other_user, other = make_worker("Coach Test Other", ["Coach Worker"])
 		frappe.db.set_value("Employee", self.worker, "supervisor_may_log", 1)
 		doc = self.log_time(self.first, self.worker, self.supervisor_user)
 		frappe.set_user(self.supervisor_user)

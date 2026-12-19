@@ -37,6 +37,17 @@ BY_BOM = "BOM"
 COACH_ROLES = {"Coach Supervisor", "Coach Office", "Coach Manager"}
 
 
+def may_handle_orders() -> bool:
+	"""Who may send materials and receive the work through the Job Card buttons.
+
+	A Coach Supervisor cannot read Subcontracting Orders (they show the subcontractor's rates), so
+	these buttons read the order themselves and show only items and quantities.
+	"""
+	return frappe.has_permission("Subcontracting Order", "read") or bool(
+		set(frappe.get_roles()) & COACH_ROLES
+	)
+
+
 def require_bom_backflush() -> None:
 	"""The receipt must use up materials as the BOM says (see the module notes)."""
 	mode = frappe.db.get_single_value("Buying Settings", "backflush_raw_materials_of_subcontract_based_on")
@@ -363,7 +374,7 @@ def card_info(jc) -> dict:
 def get_subcontract_plan(job: str) -> list[dict]:
 	"""The job's subcontracted operations with an order: what is left to send, and to receive."""
 	frappe.get_doc("Coach Job", job).check_permission("read")
-	if not frappe.has_permission("Subcontracting Order", "read"):
+	if not may_handle_orders():
 		return []
 	cards = frappe.get_list(
 		"Job Card",
@@ -406,7 +417,8 @@ def send_materials(subcontracting_order: str, rows: str | list | None = None) ->
 	from coach_works.services.production import _qty, _refuse_shortage
 
 	sco = frappe.get_doc("Subcontracting Order", subcontracting_order)
-	sco.check_permission("read")
+	if not may_handle_orders():
+		frappe.throw_permission_error()
 	frappe.has_permission("Stock Entry", "create", throw=True)
 	if sco.docstatus != 1 or sco.status == "Closed":
 		frappe.throw(_("Subcontracting Order {0} is not open").format(frappe.bold(sco.name)))
@@ -468,7 +480,8 @@ def send_materials(subcontracting_order: str, rows: str | list | None = None) ->
 		}
 		for row in picks
 	]
-	entry = frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name, rm_items))
+	# the mapper checks read on the order, which a supervisor lacks: it runs as Administrator
+	entry = frappe.new_doc("Stock Entry").update(_mapped(make_rm_stock_entry, sco.name, rm_items))
 	entry.coach_job = sco.get("coach_job")
 	entry.project = sco.project
 	entry.insert()
@@ -494,7 +507,7 @@ def receive(subcontracting_order: str) -> str:
 
 	sco = frappe.get_doc("Subcontracting Order", subcontracting_order)
 	# the people who see the work come back; the Job Cards' write permission is checked below
-	if not (frappe.has_permission("Subcontracting Order", "read") or set(frappe.get_roles()) & COACH_ROLES):
+	if not may_handle_orders():
 		frappe.throw_permission_error()
 	require_bom_backflush()
 	if not can_receive(sco):
