@@ -59,13 +59,28 @@ def _mapped(mapper, *args):
 	Administrator; the caller saves the document as the real user, who stays its owner.
 	"""
 	user = frappe.session.user
-	if user != "Administrator":
-		frappe.set_user("Administrator")
-	try:
+	if user == "Administrator":
 		doc = mapper(*args)
-	finally:
-		if frappe.session.user != user:
+	else:
+		# frappe.set_user (frappe/__init__.py:381-394) also resets the session's sid and data
+		# (csrf_token, ...), form_dict and the request cache. The request's Session saves
+		# local.session after the response, so all of it is put back exactly as it was.
+		local = frappe.local
+		sid, data = local.session.sid, local.session.data
+		saved_data = dict(data or {})
+		form_dict, cache = local.form_dict, local.cache
+		frappe.set_user("Administrator")
+		try:
+			doc = mapper(*args)
+		finally:
 			frappe.set_user(user)
+			local.session.sid = sid
+			if data is not None:
+				data.clear()
+				data.update(saved_data)
+			local.session.data = data
+			local.form_dict = form_dict
+			local.cache = cache
 	doc.owner = user
 	for row in doc.get_all_children():
 		row.owner = user

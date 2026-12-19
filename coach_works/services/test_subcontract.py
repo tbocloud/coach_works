@@ -10,6 +10,7 @@ from coach_works.services.production import (
 	start_work,
 )
 from coach_works.services.subcontract import (
+	_mapped,
 	ensure_service_item,
 	get_subcontract_plan,
 	receive,
@@ -323,10 +324,12 @@ class TestSubcontractRules(ERPNextTestSuite):
 			4000,
 		)
 		self.addCleanup(frappe.set_user, "Administrator")
+		# masters first: a supervisor may not create a Supplier
+		plan = subcontract_plan(job.name, ("Electrical",))
 
 		frappe.set_user(supervisor_user)
 		# a supervisor sees no rates: the estimate's rate is used
-		work_order = start_work(job.name, subcontract_plan(job.name, ("Electrical",)), STORE)
+		work_order = start_work(job.name, plan, STORE)
 		self.assertEqual(frappe.session.user, supervisor_user)
 		cards = cards_of(work_order)
 		order = order_of(cards["Electrical"])
@@ -358,3 +361,28 @@ class TestSubcontractRules(ERPNextTestSuite):
 				start_work(job.name, subcontract_plan(job.name, ("Electrical",)), STORE)
 		self.assertIn("Backflush Raw Materials of Subcontract Based On", str(caught.exception))
 		self.assertFalse(frappe.db.exists("Work Order", {"coach_job": job.name}))
+
+	def test_mapping_as_administrator_keeps_the_session(self):
+		supervisor_user, _supervisor = make_worker("Coach Test Map Boss", ["Coach Supervisor"])
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(supervisor_user)
+		frappe.local.session.sid = "test-sid"
+		frappe.local.session.data["csrf_token"] = "test-token"
+		data = frappe.local.session.data
+		form_dict = frappe.local.form_dict
+		form_dict["cmd"] = "test.cmd"
+		seen = {}
+
+		def mapper(name):
+			seen["user"] = frappe.session.user
+			return frappe.new_doc("ToDo")
+
+		doc = _mapped(mapper, "x")
+		self.assertEqual(seen["user"], "Administrator")
+		self.assertEqual(doc.owner, supervisor_user)
+		self.assertEqual(frappe.session.user, supervisor_user)
+		self.assertEqual(frappe.local.session.sid, "test-sid")
+		self.assertIs(frappe.local.session.data, data)
+		self.assertEqual(frappe.local.session.data["csrf_token"], "test-token")
+		self.assertIs(frappe.local.form_dict, form_dict)
+		self.assertEqual(frappe.local.form_dict["cmd"], "test.cmd")
