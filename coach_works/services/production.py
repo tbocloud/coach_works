@@ -276,13 +276,16 @@ def _add_materials(doc, steps: list[Step]) -> None:
 		if not row.item_code or flt(row.qty) <= 0:
 			continue
 		step = by_operation.get(row.operation) or steps[0]
-		step.materials.append(
-			{
-				"item_code": row.item_code,
-				"qty": flt(row.qty),
-				"uom": row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom"),
-			}
-		)
+		material = {
+			"item_code": row.item_code,
+			"qty": flt(row.qty),
+			"uom": row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom"),
+		}
+		# a material we do not send to the subcontractor is bought by them (in their rate): ERPNext
+		# leaves it off the Subcontracting Order and does not take it from our stock
+		if step.execution == SUBCONTRACT and row.get("send_to_subcontractor") in (0, "0"):
+			material["sourced_by_supplier"] = 1
+		step.materials.append(material)
 
 
 def _set_outputs(doc, job, fg: str, steps: list[Step]) -> None:
@@ -344,8 +347,16 @@ def _new_bom(item: str, company: str, project: str | None):
 
 
 def _make_main_bom(fg, steps, company, project, store, fg_warehouse) -> str:
-	for step in steps[:-1]:
+	for i, step in enumerate(steps):
+		last = i == len(steps) - 1
+		# the last step makes the finished good from the main BOM's own rows; when a subcontractor
+		# does it, their order needs a BOM of the finished good with only that step's inputs
+		if last and step.execution != SUBCONTRACT:
+			continue
 		sub_bom = _new_bom(step.finished_good, company, project)
+		if last:
+			# the main BOM (submitted next) stays the finished good's default
+			sub_bom.is_default = 0
 		for row in step.inputs:
 			sub_bom.append("items", dict(row))
 		sub_bom.insert()
@@ -366,7 +377,7 @@ def _make_main_bom(fg, steps, company, project, store, fg_warehouse) -> str:
 				"time_in_mins": max(flt(step.planned_hours) * 60, 1),
 				"finished_good": step.finished_good,
 				"finished_good_qty": 1,
-				"bom_no": None if last else step.bom_no,
+				"bom_no": step.get("bom_no"),
 				"is_final_finished_good": 1 if last else 0,
 				"wip_warehouse": step.wip_warehouse,
 				"source_warehouse": store,
@@ -866,6 +877,14 @@ def change_wip(job_card: str, workstation: str | None, wip_warehouse: str) -> No
 	jc = frappe.get_doc("Job Card", job_card)
 	jc.check_permission("write")
 	_refuse_finished(jc)
+	if jc.is_subcontracted and subcontract.orders_of_card(jc.name):
+		# the order names this store as the subcontractor's, and materials may already be sent there
+		frappe.throw(
+			_("{0} is given to a subcontractor, so its place cannot change.").format(
+				frappe.bold(jc.operation)
+			),
+			title=_("Subcontracted"),
+		)
 	if flt(jc.transferred_qty) > 0:
 		frappe.throw(
 			_("Materials are already in {0}. Return them first.").format(frappe.bold(jc.wip_warehouse)),
@@ -894,6 +913,8 @@ def change_wip(job_card: str, workstation: str | None, wip_warehouse: str) -> No
 			for card in cards:
 				frappe.db.set_value("Job Card", card.name, "target_warehouse", wip_warehouse)
 			frappe.db.set_value("Work Order Operation", previous.name, "fg_warehouse", wip_warehouse)
+			# a subcontractor doing the previous operation delivers here
+			subcontract.move_delivery([card.name for card in cards], wip_warehouse)
 		else:
 			# the Work Order's own WIP is the first operation's one (see start_work); set directly,
 			# as the submitted Work Order cannot be saved

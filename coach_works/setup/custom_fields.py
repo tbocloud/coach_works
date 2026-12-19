@@ -171,6 +171,7 @@ COACH_JOB_LINKS = {
 	"Stock Entry": "purpose",
 	"Purchase Order": "supplier_name",
 	"Subcontracting Order": "supplier_name",
+	"Subcontracting Receipt": "supplier_name",
 	"Quality Inspection": "reference_name",
 	"Project": "project_name",
 }

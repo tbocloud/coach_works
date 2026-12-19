@@ -21,7 +21,8 @@ add_to_apps_screen = [
 doctype_js = {
 	"Lead": "public/js/lead.js",
 	"Quotation": "public/js/quotation.js",
-	"Job Card": "public/js/job_card.js",
+	"Job Card": ["public/js/subcontract.js", "public/js/job_card.js"],
+	"Coach Job": "public/js/subcontract.js",
 }
 
 # returns count against issues on a job's cards and Work Order (see overrides/manufacturing.py)

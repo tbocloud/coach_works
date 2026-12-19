@@ -1,4 +1,5 @@
-// Coach Works buttons on a job's Job Card: Issue Materials, Return Materials, Change Place, Finish.
+// Coach Works buttons on a job's Job Card: Issue Materials, Return Materials, Change Place, Finish,
+// and for a subcontracted operation Send Materials and Received from Subcontractor (subcontract.js).
 frappe.provide("coach_works.job_card");
 
 Object.assign(coach_works.job_card, {
@@ -9,6 +10,25 @@ Object.assign(coach_works.job_card, {
 		if (!doc.coach_job || doc.docstatus !== 0 || !frm.has_perm("write")) return;
 		const info = (doc.__onload && doc.__onload.coach_works) || {};
 		const can_move = frappe.model.can_create("Stock Entry");
+		const order = (doc.is_subcontracted && info.subcontract) || {};
+
+		if (can_move && order.subcontracting_order) {
+			const reload = () => frm.reload_doc();
+			const details = { ...order, operation: doc.operation };
+			const to_send = (order.send_rows || []).length;
+			if (to_send) {
+				frm.add_custom_button(__("Send Materials"), () =>
+					coach_works.subcontract.send(details, reload)
+				).addClass("btn-primary");
+			}
+			if (order.can_receive) {
+				const button = frm.add_custom_button(__("Received from Subcontractor"), () =>
+					coach_works.subcontract.receive(details, reload)
+				);
+				// the next step once everything is sent
+				if (!to_send) button.addClass("btn-primary");
+			}
+		}
 
 		// an operation that only works on the previous one's output has nothing to issue
 		if (can_move && !doc.skip_material_transfer && (info.issue_rows || []).length) {
@@ -17,7 +37,8 @@ Object.assign(coach_works.job_card, {
 		if (can_move && (info.wip_rows || []).length) {
 			frm.add_custom_button(__("Return Materials"), () => this.return_rows(frm, info.wip_rows));
 		}
-		if (!flt(doc.transferred_qty)) {
+		// a subcontracted operation stays in the store its order names
+		if (!flt(doc.transferred_qty) && !order.subcontracting_order) {
 			frm.add_custom_button(__("Change Place"), () => this.change_place(frm));
 		}
 		if ((doc.time_logs || []).length && !doc.is_subcontracted) {

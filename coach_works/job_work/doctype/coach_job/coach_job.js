@@ -426,6 +426,10 @@ frappe.ui.form.on("Coach Job", {
 		coach_works.coach_job.add_primary_button(frm);
 		coach_works.coach_job.add_job_buttons(frm);
 		coach_works.coach_job.add_change_stage_menu(frm, stages);
+		// subcontracted operations: Send Materials and Received from Subcontractor (subcontract.js)
+		if (coach_works.subcontract) {
+			coach_works.subcontract.add_job_buttons(frm, () => token === frm._cw_refresh);
+		}
 	},
 
 	async customer_vehicle(frm) {

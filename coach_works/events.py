@@ -208,13 +208,18 @@ def _work_done_options(operation) -> list[str]:
 
 
 def job_card_onload(doc, method=None):
-	"""What the Job Card buttons need: materials still to issue, and materials in the WIP."""
+	"""What the Job Card buttons need: materials to issue, materials in the WIP, and the subcontract."""
 	if not doc.get("coach_job") or doc.docstatus != 0:
 		return
 	from coach_works.services.production import issue_rows, wip_rows
 
 	in_wip = [{k: v for k, v in row.items() if k != "job_card_items"} for row in wip_rows(doc)]
-	doc.set_onload("coach_works", {"issue_rows": issue_rows(doc), "wip_rows": in_wip})
+	info = {"issue_rows": issue_rows(doc), "wip_rows": in_wip}
+	if doc.is_subcontracted and frappe.has_permission("Subcontracting Order", "read"):
+		from coach_works.services.subcontract import card_info
+
+		info["subcontract"] = card_info(doc)
+	doc.set_onload("coach_works", info)
 
 
 def stock_entry_before_validate(doc, method=None):
