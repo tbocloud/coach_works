@@ -490,8 +490,7 @@ def receive(subcontracting_order: str) -> str:
 		make_subcontracting_receipt,
 	)
 
-	from coach_works.services.production import _refuse_out_of_order
-	from coach_works.services.stage import advance_stage
+	from coach_works.services.production import _refuse_out_of_order, move_to_quality_check
 
 	sco = frappe.get_doc("Subcontracting Order", subcontracting_order)
 	# the people who see the work come back; the Job Cards' write permission is checked below
@@ -531,7 +530,7 @@ def receive(subcontracting_order: str) -> str:
 	for jc in cards:
 		production_item = frappe.db.get_value("Work Order", jc.work_order, "production_item")
 		if jc.get("coach_job") and jc.finished_good == production_item:
-			advance_stage(jc.coach_job, "Quality Check")
+			move_to_quality_check(jc.coach_job, jc.work_order)
 	return receipt.name
 
 

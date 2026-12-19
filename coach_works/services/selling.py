@@ -205,6 +205,9 @@ def reopen_estimates(sales_order) -> None:
 		frappe.db.set_value(
 			"Build Estimate", name, {"status": "Quoted", "reject_reason": None}, update_modified=False
 		)
+		if accepted.estimate_type == "Additional":
+			# an Additional estimate supersedes nothing (see _accept_additional)
+			continue
 		frappe.db.set_value(
 			"Build Estimate",
 			{
@@ -219,8 +222,97 @@ def reopen_estimates(sales_order) -> None:
 
 
 def _accept_additional(quotation, estimate, job) -> str:
-	"""Additional work gets its own order and Work Order: Task 13 fills this in."""
-	frappe.throw(_("Additional work cannot be accepted yet."), title=_("Not available"))
+	"""Add the quotation's lines to the job's own order (ERPNext Update Items); return the order.
+
+	The job's existing lines are sent back unchanged. Other Additional estimates are other pieces
+	of work, so they stay as they are; the second Work Order is made by Start Additional Work.
+	"""
+	from erpnext.controllers.accounts_controller import update_child_qty_rate
+	from erpnext.controllers.status_updater import StatusUpdater
+
+	from coach_works.events import update_job_money
+
+	order = _existing_order(job.name)
+	if not order:
+		frappe.throw(
+			_("This job has no order yet. Accept the job's own quotation first, then the additional work."),
+			title=_("No order"),
+		)
+	# read again after the job row is locked: a second click waits and then sees Accepted
+	status = frappe.db.get_value("Build Estimate", estimate.name, "status", for_update=True)
+	already = frappe.db.get_value(
+		"Sales Order Item", {"parent": order, "prevdoc_docname": quotation.name}, "name"
+	)
+	if status != "Quoted" or already:
+		frappe.throw(
+			_("This estimate is {0}, so its quotation cannot be accepted.").format(frappe.bold(_(status))),
+			title=_("Cannot accept"),
+		)
+
+	so = frappe.get_doc("Sales Order", order)
+	if so.status in ("Closed", "On Hold", "Completed"):
+		frappe.throw(
+			_("Order {0} is {1}, so no work can be added to it.").format(
+				frappe.bold(so.name), frappe.bold(_(so.status))
+			),
+			title=_("Cannot add work"),
+		)
+
+	old_rows = {row.name for row in so.items}
+	trans_items = [_unchanged_row(row) for row in so.items]
+	warehouse = so.items[0].warehouse if so.items else None
+	for row in quotation.items:
+		trans_items.append(
+			{
+				"item_code": row.item_code,
+				"description": row.description,
+				"qty": row.qty,
+				"rate": row.rate,
+				"uom": row.uom,
+				"conversion_factor": row.conversion_factor,
+				"delivery_date": str(so.delivery_date),
+				"warehouse": row.warehouse or warehouse,
+			}
+		)
+	update_child_qty_rate("Sales Order", frappe.as_json(trans_items), so.name)
+
+	# Update Items copies none of these: link each new line to its quotation line and its display
+	so.reload()
+	added = sorted((row for row in so.items if row.name not in old_rows), key=lambda row: row.idx)
+	for row, source in zip(added, quotation.items, strict=False):
+		row.db_set(
+			{
+				"price_display": source.get("price_display") or "Priced",
+				"prevdoc_docname": quotation.name,
+				"quotation_item": source.name,
+			},
+			update_modified=False,
+		)
+	so.reload()
+	# as on submit: the quotation's lines count as ordered (ordered_qty), then ERPNext marks it Ordered
+	StatusUpdater.update_prevdoc_status(so)
+	so.update_prevdoc_status()
+	if frappe.db.get_value("Quotation", quotation.name, "status") != "Ordered":
+		frappe.db.set_value("Quotation", quotation.name, "status", "Ordered", update_modified=False)
+
+	estimate.db_set({"status": "Accepted", "reject_reason": None}, update_modified=False)
+	update_job_money(job.name)
+	return so.name
+
+
+def _unchanged_row(row) -> dict:
+	"""An order line as Update Items needs it to leave the line exactly as it is."""
+	return {
+		"docname": row.name,
+		"item_code": row.item_code,
+		"description": row.description,
+		"qty": row.qty,
+		"rate": row.rate,
+		"uom": row.uom,
+		"conversion_factor": row.conversion_factor,
+		"delivery_date": str(row.delivery_date) if row.delivery_date else None,
+		"idx": row.idx,
+	}
 
 
 def _reject_other_revisions(accepted) -> None:

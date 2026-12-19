@@ -16,7 +16,7 @@ from coach_works.services.estimate import first_operation_warning, require_subco
 from coach_works.services.items import ensure_job_item
 from coach_works.services.projects import ensure_project
 from coach_works.services.selling import _build_item as build_item
-from coach_works.services.stage import advance_stage
+from coach_works.services.stage import advance_stage, set_stage
 
 IN_HOUSE = "In-house"
 SUBCONTRACT = "Subcontract"
@@ -24,6 +24,11 @@ EXECUTIONS = (IN_HOUSE, SUBCONTRACT)
 WARRANTY = "Warranty Service"
 OPERATION_ITEM_SUFFIX = "-OP{0}"
 TRANSFERRED = "Material Transferred for Manufacture"
+ADDITIONAL = "Additional"
+# stages after the work: additional work started then takes the job back to In Work
+AFTER_WORK = ("Quality Check", "Ready")
+# a Work Order in these is not being worked on any more
+WORK_ORDER_DONE = ("Completed", "Closed", "Stopped", "Cancelled")
 
 
 # ---------------------------------------------------------------- plan
@@ -135,6 +140,8 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 	frappe.db.get_value("Coach Job", job_doc.name, "name", for_update=True)
 
 	doc = _estimate_for(job_doc, estimate)
+	if doc.estimate_type == ADDITIONAL:
+		_refuse_before_main_work(job_doc)
 	if doc.fg_item:
 		_refuse_open_work_order(doc.fg_item)
 
@@ -176,8 +183,65 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 		work_order,
 		[step.plan_row() for step in steps if step.execution == SUBCONTRACT],
 	)
-	advance_stage(job_doc, "In Work")
+	if doc.estimate_type == ADDITIONAL and job_doc.stage in AFTER_WORK:
+		# Quality Check must also cover the additional work, so the job goes back to In Work
+		set_stage(job_doc, "In Work")
+	else:
+		advance_stage(job_doc, "In Work")
 	return work_order
+
+
+def _refuse_before_main_work(job) -> None:
+	"""Additional work starts once the job's own build has started (its Start Work button is then gone)."""
+	started = job.fg_item and frappe.db.exists(
+		"Work Order", {"production_item": job.fg_item, "coach_job": job.name, "docstatus": 1}
+	)
+	if not started:
+		frappe.throw(
+			_("Start the job's own work first, then the additional work."), title=_("Work not started")
+		)
+
+
+@frappe.whitelist()
+def additional_to_start(job: str) -> list[str]:
+	"""The job's accepted Additional estimates whose work has not started, oldest first."""
+	job_doc = frappe.get_doc("Coach Job", job)
+	job_doc.check_permission("read")
+	# permission was checked on the job: its estimates and Work Orders are read with get_all
+	estimates = frappe.get_all(
+		"Build Estimate",
+		filters={"coach_job": job_doc.name, "estimate_type": ADDITIONAL, "status": "Accepted"},
+		fields=["name", "fg_item"],
+		order_by="creation asc",
+	)
+	return [
+		row.name
+		for row in estimates
+		if not (
+			row.fg_item
+			and frappe.db.exists("Work Order", {"production_item": row.fg_item, "docstatus": ["<", 2]})
+		)
+	]
+
+
+def move_to_quality_check(job: str, work_order: str) -> None:
+	"""After a Work Order's last operation: Quality Check, unless another Work Order of the job is still open.
+
+	With additional work a job has more than one Work Order; QC checks the whole vehicle once.
+	"""
+	others = frappe.get_all(
+		"Work Order",
+		filters={
+			"coach_job": job,
+			"docstatus": 1,
+			"name": ["!=", work_order],
+			"status": ["not in", list(WORK_ORDER_DONE)],
+		},
+		fields=["name", "qty", "produced_qty"],
+	)
+	if any(flt(row.produced_qty) < flt(row.qty) for row in others):
+		return
+	advance_stage(job, "Quality Check")
 
 
 def _refuse_open_work_order(fg: str) -> None:
@@ -992,7 +1056,7 @@ def finish_operation(job_card: str) -> str:
 
 	production_item = frappe.db.get_value("Work Order", jc.work_order, "production_item")
 	if jc.get("coach_job") and jc.finished_good == production_item:
-		advance_stage(jc.coach_job, "Quality Check")
+		move_to_quality_check(jc.coach_job, jc.work_order)
 	return entry["name"]
 
 

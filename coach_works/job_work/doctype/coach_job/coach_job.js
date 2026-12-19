@@ -5,6 +5,8 @@ Object.assign(coach_works.coach_job, {
 	STAGE_METHODS: "coach_works.services.stage",
 	PRODUCTION_METHODS: "coach_works.services.production",
 	MANAGER_ROLES: ["Coach Manager", "System Manager"],
+	// extra work found during the build can be estimated in these stages
+	ADDITIONAL_WORK_STAGES: ["Ordered", "In Work", "Quality Check"],
 
 	/*
 	 * The one primary button for each stage. Later tasks register their entry here:
@@ -96,29 +98,30 @@ Object.assign(coach_works.coach_job, {
 		frm.add_custom_button(__(entry.label), () => entry.action(frm)).addClass("btn-primary");
 	},
 
-	async make_estimate(frm) {
+	async make_estimate(frm, estimate_type = "Initial") {
 		if (frm.is_dirty()) await frm.save();
 		const { message } = await frappe.call({
 			method: `${this.METHODS}.make_estimate`,
-			args: { job: frm.doc.name },
+			args: { job: frm.doc.name, estimate_type },
 			freeze: true,
 		});
 		frappe.set_route("Form", "Build Estimate", message);
 	},
 
-	async start_work(frm) {
+	// `estimate`: an accepted Additional estimate; without it, the job's own work starts
+	async start_work(frm, estimate = null) {
 		if (frm.is_dirty()) await frm.save();
 		const [plan, stores] = await Promise.all([
 			frappe.call({
 				method: `${this.PRODUCTION_METHODS}.get_start_plan`,
-				args: { job: frm.doc.name },
+				args: { job: frm.doc.name, estimate },
 				freeze: true,
 			}),
 			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
 		]).then((replies) => replies.map((r) => r.message));
 
 		const dialog = new frappe.ui.Dialog({
-			title: __("Start Work"),
+			title: estimate ? __("Start Additional Work") : __("Start Work"),
 			size: "extra-large",
 			fields: [
 				{
@@ -204,7 +207,7 @@ Object.assign(coach_works.coach_job, {
 				}));
 				await frappe.call({
 					method: `${this.PRODUCTION_METHODS}.start_work`,
-					args: { job: frm.doc.name, plan: rows, store: values.store },
+					args: { job: frm.doc.name, plan: rows, store: values.store, estimate },
 					freeze: true,
 					freeze_message: __("Starting work..."),
 				});
@@ -361,6 +364,31 @@ Object.assign(coach_works.coach_job, {
 		}
 	},
 
+	async add_additional_work_buttons(frm, is_current) {
+		if (frm.doc.status !== "Open") return;
+		if (
+			this.ADDITIONAL_WORK_STAGES.includes(frm.doc.stage) &&
+			frappe.model.can_create("Build Estimate")
+		) {
+			frm.add_custom_button(__("Additional Work"), () =>
+				this.make_estimate(frm, "Additional")
+			);
+		}
+		if (!frappe.model.can_create("Work Order")) return;
+		const { message: estimates } = await frappe.call({
+			method: `${this.PRODUCTION_METHODS}.additional_to_start`,
+			args: { job: frm.doc.name },
+		});
+		if (!is_current() || !estimates || !estimates.length) return;
+		for (const estimate of estimates) {
+			const label =
+				estimates.length > 1
+					? __("Start Additional Work ({0})", [estimate])
+					: __("Start Additional Work");
+			frm.add_custom_button(label, () => this.start_work(frm, estimate));
+		}
+	},
+
 	new_follow_up_job(frm, job_type) {
 		frappe.new_doc("Coach Job", {
 			job_type,
@@ -426,6 +454,7 @@ frappe.ui.form.on("Coach Job", {
 		coach_works.coach_job.add_primary_button(frm);
 		coach_works.coach_job.add_job_buttons(frm);
 		coach_works.coach_job.add_change_stage_menu(frm, stages);
+		coach_works.coach_job.add_additional_work_buttons(frm, () => token === frm._cw_refresh);
 		// subcontracted operations: Send Materials and Received from Subcontractor (subcontract.js)
 		if (coach_works.subcontract) {
 			coach_works.subcontract.add_job_buttons(frm, () => token === frm._cw_refresh);
