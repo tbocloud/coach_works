@@ -142,13 +142,15 @@ def copy_from_job(estimate: str, source_job: str) -> None:
 	if doc.status != "Draft":
 		frappe.throw(_("Rows can only be copied into a Draft estimate"), title=_("Cannot copy"))
 
-	latest = frappe.get_list(
-		"Build Estimate",
-		filters={"coach_job": source_job, "status": "Accepted", "name": ("!=", doc.name)},
-		pluck="name",
-		order_by="estimate_type = 'Initial' desc, creation desc",
-		limit=1,
-	)
+	filters = {"coach_job": source_job, "status": "Accepted", "name": ("!=", doc.name)}
+	# the latest Initial estimate first; otherwise the latest Accepted one of any type
+	latest = []
+	for extra in ({"estimate_type": "Initial"}, {}):
+		latest = frappe.get_list(
+			"Build Estimate", filters={**filters, **extra}, pluck="name", order_by="creation desc", limit=1
+		)
+		if latest:
+			break
 	if not latest:
 		frappe.throw(
 			_("Job {0} has no accepted estimate to copy from").format(frappe.bold(source_job)),
