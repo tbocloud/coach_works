@@ -23,3 +23,65 @@ def sync_permissions():
 				"Custom DocPerm", {"parent": "Employee", "role": role, "permlevel": level, "if_owner": 0}
 			):
 				add_permission("Employee", role, level)
+	sync_role_permissions()
+
+
+FULL = ("read", "write", "create", "submit", "cancel", "delete")
+WORK = ("read", "write", "create", "submit")
+READ = ("read",)
+
+MANAGER_FULL = [
+	"Quotation", "Sales Order", "Delivery Note", "Sales Invoice", "Payment Entry", "Work Order",
+	"Job Card", "Stock Entry", "Quality Inspection", "Project", "Customer", "Lead", "Purchase Order",
+	"Subcontracting Order", "Subcontracting Receipt",
+]  # fmt: skip
+OFFICE_WORK = [
+	"Quotation", "Sales Order", "Delivery Note", "Sales Invoice", "Payment Entry", "Customer", "Lead",
+	"Work Order", "Job Card", "Stock Entry", "Purchase Order", "Subcontracting Order",
+	"Subcontracting Receipt",
+]  # fmt: skip
+LOOKUPS = ["Item", "Warehouse", "Workstation", "Operation", "BOM"]
+
+# role -> {doctype: ptypes}; permlevel 0 only, so cost fields (permlevel 1) stay hidden
+PERMISSIONS = {
+	"Coach Manager": {
+		**dict.fromkeys(MANAGER_FULL, FULL),
+		**dict.fromkeys(LOOKUPS + ["Supplier", "Account"], READ),
+	},
+	"Coach Office": {
+		**dict.fromkeys(OFFICE_WORK, WORK),
+		**dict.fromkeys(LOOKUPS + ["Project", "Quality Inspection", "Supplier"], READ),
+	},
+	"Coach Supervisor": {
+		**dict.fromkeys(["Work Order", "Job Card", "Stock Entry", "Quality Inspection"], WORK),
+		**dict.fromkeys(
+			LOOKUPS + ["Employee", "Project", "Customer", "Sales Order", "Subcontracting Order"], READ
+		),
+	},
+	"Coach Worker": {
+		"Job Card": ("read", "write"),
+		"Operation": READ,
+		"Workstation": READ,
+	},
+}
+
+
+def sync_role_permissions():
+	"""Grant each Coach role its permlevel 0 rights; safe to run again."""
+	from frappe.permissions import add_permission, update_permission_property
+
+	for role, grants in PERMISSIONS.items():
+		for doctype, ptypes in grants.items():
+			if not frappe.db.exists(
+				"Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0}
+			):
+				add_permission(doctype, role, 0)
+			current = frappe.db.get_value(
+				"Custom DocPerm",
+				{"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0},
+				list(ptypes),
+				as_dict=True,
+			)
+			for ptype in ptypes:
+				if not current[ptype]:
+					update_permission_property(doctype, role, 0, ptype, 1, validate=False)

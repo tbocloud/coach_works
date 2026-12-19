@@ -5,6 +5,7 @@ handlers are added here as the flow is built.
 """
 
 import frappe
+from frappe import _
 from frappe.query_builder.functions import Sum
 
 from coach_works.services.projects import ensure_project
@@ -152,6 +153,43 @@ def _skip_transfer_of_previous_output(doc):
 	if all(row.item_code in outputs for row in doc.get("items") or []):
 		doc.skip_material_transfer = 1
 		doc.backflush_from_wip_warehouse = 1
+
+
+def job_card_validate(doc, method=None):
+	"""Every new time log records who logged it; only allowed people log for others; work done is a listed option."""
+	session_user = frappe.session.user
+	roles = set(frappe.get_roles(session_user))
+	supervisor_only = "Coach Supervisor" in roles and "Coach Manager" not in roles
+	options = _work_done_options(doc.get("operation"))
+
+	for row in doc.get("time_logs") or []:
+		is_new = not row.get("name") or bool(row.get("__islocal"))
+		if is_new:
+			row.logged_by = session_user
+			if supervisor_only and row.get("employee"):
+				worker_user, may_log, worker_name = frappe.db.get_value(
+					"Employee", row.employee, ["user_id", "supervisor_may_log", "employee_name"]
+				)
+				if worker_user and worker_user != session_user and not may_log:
+					frappe.throw(
+						_(
+							"{0} logs their own work. Ask the manager to allow supervisor logging for them."
+						).format(worker_name or row.employee)
+					)
+		if (
+			options
+			and row.get("work_done")
+			and (is_new or frappe.db.get_value("Job Card Time Log", row.name, "work_done") != row.work_done)
+		):
+			if row.work_done.strip() not in options:
+				frappe.throw(_("Row #{0}: Work Done must be one of: {1}").format(row.idx, ", ".join(options)))
+
+
+def _work_done_options(operation) -> list[str]:
+	if not operation:
+		return []
+	text = frappe.db.get_value("Operation", operation, "work_done_options") or ""
+	return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def job_card_onload(doc, method=None):

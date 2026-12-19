@@ -44,6 +44,7 @@ doc_events = {
 	"Sales Invoice": {"before_validate": "coach_works.events.sales_invoice_before_validate"},
 	"Job Card": {
 		"before_insert": "coach_works.events.job_card_before_insert",
+		"validate": "coach_works.events.job_card_validate",
 		"onload": "coach_works.events.job_card_onload",
 	},
 	"Stock Entry": {
@@ -54,3 +55,7 @@ doc_events = {
 		"on_cancel": "coach_works.events.payment_entry_on_cancel",
 	},
 }
+
+permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}
+
+has_permission = {"Job Card": "coach_works.services.access.job_card_has_permission"}
