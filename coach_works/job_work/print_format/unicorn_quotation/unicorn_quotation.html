@@ -1,5 +1,10 @@
 {%- set company = frappe.get_cached_doc("Company", doc.company) -%}
-{%- set bank = frappe.db.get_value("Bank Account", company.default_bank_account, ["account_name", "bank", "bank_account_no", "branch_code", "iban"], as_dict=True) if company.default_bank_account else None -%}
+{#- the company's default Bank Account; else the one for the company's default bank ledger -#}
+{%- set bank_fields = ["account_name", "bank", "bank_account_no", "branch_code", "iban"] -%}
+{%- set bank = frappe.db.get_value("Bank Account", {"company": doc.company, "is_company_account": 1, "is_default": 1, "disabled": 0}, bank_fields, as_dict=True) -%}
+{%- if not bank and company.default_bank_account -%}
+{%- set bank = frappe.db.get_value("Bank Account", {"account": company.default_bank_account, "disabled": 0}, bank_fields, as_dict=True) -%}
+{%- endif -%}
 {%- set gstin = doc.get("company_gstin") or company.tax_id -%}
 {%- set gst_rate = 1.18 -%}
 <style>
