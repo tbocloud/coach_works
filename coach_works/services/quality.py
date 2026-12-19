@@ -195,6 +195,8 @@ def after_submit(qi) -> None:
 	if qi.overall_result == PASS:
 		job = frappe.get_doc("Coach Job", qi.coach_job)
 		if job.stage == QC_STAGE:
+			# the PASS that lets the job be delivered (delivery.has_qc_pass)
+			job.db_set("qc_passed_by", qi.name, update_modified=False)
 			set_stage(job, READY_STAGE)
 		return
 

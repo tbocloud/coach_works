@@ -1,5 +1,6 @@
 import frappe
-from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note, make_sales_invoice
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.utils import get_stock_balance
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -64,16 +65,17 @@ class TestDelivery(ERPNextTestSuite):
 		# additional work sends the job back to In Work: the PASS no longer counts
 		set_stage(self.job.name, "In Work")
 		self.assertFalse(has_qc_pass(self.job.name))
+		self.assertFalse(frappe.db.get_value("Coach Job", self.job.name, "qc_passed_by"))
 		set_stage(self.job.name, "Quality Check")
-		self.assertTrue(frappe.db.get_value("Coach Job", self.job.name, "qc_entered_on"))
 		self.assertFalse(has_qc_pass(self.job.name))
 		# even moved to Ready by hand, the job needs a new PASS
 		set_stage(self.job.name, "Ready")
 		self.assertFalse(has_qc_pass(self.job.name))
 
 		set_stage(self.job.name, "Quality Check")
-		self.submit_qc("PASS")
+		qi = self.submit_qc("PASS")
 		self.assertEqual(self.stage(), "Ready")
+		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "qc_passed_by"), qi.name)
 		self.assertTrue(has_qc_pass(self.job.name))
 
 	def test_deliver_after_pass(self):
@@ -131,6 +133,43 @@ class TestDelivery(ERPNextTestSuite):
 		# everything is billed now
 		with self.assertRaises(frappe.ValidationError):
 			make_invoice(self.job.name)
+
+		# a cancelled invoice leaves the payment unallocated: it is still the job's money
+		si.reload()
+		si.cancel()
+		job.reload()
+		self.assertAlmostEqual(job.advance_received, 0.6 * total, 2)
+		self.assertAlmostEqual(job.balance_due, 0.4 * total, 2)
+
+	def test_update_stock_invoice_without_qc_pass_is_refused(self):
+		finish_job(self.job.name)
+		si = make_sales_invoice(self.sales_order)
+		si.update_stock = 1
+		for row in si.items:
+			if row.item_code == self.fg:
+				row.warehouse = FG_WAREHOUSE
+		with self.assertRaises(frappe.ValidationError) as caught:
+			si.insert()
+		self.assertIn("Quality check has not passed for", str(caught.exception))
+		self.assertEqual(get_stock_balance(self.fg, FG_WAREHOUSE), 1)
+
+	def test_deliver_refuses_unbuilt_build(self):
+		self.to_ready()
+		# the build is not in the finished goods store
+		make_stock_entry(item_code=self.fg, qty=1, from_warehouse=FG_WAREHOUSE, to_warehouse="Stores - _TC")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			deliver(self.job.name)
+		self.assertIn("is not finished yet", str(caught.exception))
+		self.assertEqual(self.stage(), "Ready")
+
+	def test_delivery_of_cancelled_job_cannot_be_cancelled(self):
+		self.to_ready()
+		dn = frappe.get_doc("Delivery Note", deliver(self.job.name))
+		set_stage(self.job.name, "Cancelled")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			dn.cancel()
+		self.assertIn("so its delivery cannot be cancelled", str(caught.exception))
+		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "docstatus"), 1)
 
 	def test_cancelled_order_clears_balance(self):
 		so = frappe.get_doc("Sales Order", self.sales_order)

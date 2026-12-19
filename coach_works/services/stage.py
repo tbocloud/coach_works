@@ -8,10 +8,11 @@ events (quotation, order, work, QC, delivery); a Coach Manager can also move a j
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, now_datetime
+from frappe.utils import flt
 
 FIRST_STAGE = "Enquiry"
-QC_STAGE = "Quality Check"
+# a passed Quality Check holds only while the job stays in these stages (see delivery.has_qc_pass)
+PASSED_STAGES = ("Ready", "Delivered")
 MANAGER_ROLES = ("Coach Manager", "System Manager")
 
 
@@ -36,9 +37,9 @@ def set_stage(job: str | Document, stage: str) -> None:
 		return
 
 	values = {"stage": stage, "status": status}
-	if stage == QC_STAGE:
-		# a Quality Inspection passed before this time does not count (see delivery.has_qc_pass)
-		values["qc_entered_on"] = now_datetime()
+	if stage not in PASSED_STAGES:
+		# back to Quality Check or to work (additional work): the job needs a new PASS
+		values["qc_passed_by"] = None
 	doc.db_set(values, notify=True)
 	doc.add_comment("Info", _("Stage changed to {0}").format(_(stage)))
 

@@ -7,6 +7,7 @@ handlers are added here as the flow is built.
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
+from frappe.utils import flt
 
 from coach_works.services.projects import ensure_project
 from coach_works.services.selling import reopen_estimates
@@ -56,6 +57,15 @@ def sales_invoice_before_validate(doc, method=None):
 				return
 
 
+def sales_invoice_validate(doc, method=None):
+	"""An invoice with Update Stock delivers too: not before the job's Quality Check has passed."""
+	if not doc.get("update_stock") or doc.get("is_return"):
+		return
+	from coach_works.services.delivery import refuse_jobs_without_qc_pass
+
+	refuse_jobs_without_qc_pass(doc, "sales_order")
+
+
 def sales_invoice_on_submit(doc, method=None):
 	"""The job's money counts the invoice's payments."""
 	if not doc.get("coach_job") or doc.get("is_return"):
@@ -83,16 +93,9 @@ def delivery_note_validate(doc, method=None):
 	"""Nothing of a job is delivered before its Quality Check has passed."""
 	if doc.get("is_return"):
 		return
-	from coach_works.services.delivery import refuse_without_qc_pass
+	from coach_works.services.delivery import refuse_jobs_without_qc_pass
 
-	jobs = {doc.coach_job} if doc.get("coach_job") else set()
-	orders = {row.against_sales_order for row in doc.get("items") or [] if row.get("against_sales_order")}
-	for order in orders:
-		job = frappe.db.get_value("Sales Order", order, "coach_job")
-		if job:
-			jobs.add(job)
-	for job in sorted(jobs):
-		refuse_without_qc_pass(job)
+	refuse_jobs_without_qc_pass(doc, "against_sales_order")
 
 
 def delivery_note_on_submit(doc, method=None):
@@ -102,6 +105,15 @@ def delivery_note_on_submit(doc, method=None):
 	from coach_works.services.delivery import after_delivery
 
 	after_delivery(doc)
+
+
+def delivery_note_before_cancel(doc, method=None):
+	"""A cancelled or closed job keeps its delivery."""
+	if not doc.get("coach_job") or doc.get("is_return"):
+		return
+	from coach_works.services.delivery import refuse_delivery_cancel
+
+	refuse_delivery_cancel(doc)
 
 
 def delivery_note_on_cancel(doc, method=None):
@@ -133,7 +145,13 @@ def _jobs_of_payment(doc) -> list[str]:
 
 
 def update_job_money(job: str) -> None:
-	"""advance_received: submitted payments against the job's order and invoices. balance_due: order total less that."""
+	"""advance_received: submitted payments for the job. balance_due: order total less that.
+
+	A payment counts by its allocations to the job's order and submitted invoices, plus the
+	unallocated part of the job's own receipts (`coach_job` set). A cancelled invoice or order
+	takes its allocation off the payment and leaves it unallocated, so the money still counts.
+	Each amount is either allocated or unallocated, never both, so nothing counts twice.
+	"""
 	order = frappe.db.get_value("Coach Job", job, "sales_order")
 	documents = [("Sales Order", order)] if order else []
 	documents += [
@@ -157,6 +175,19 @@ def update_job_money(job: str) -> None:
 			.where((payment.docstatus == 1) & condition)
 		)
 		received = query.run()[0][0] or 0.0
+
+	payment = frappe.qb.DocType("Payment Entry")
+	unallocated = (
+		frappe.qb.from_(payment)
+		.select(Sum(payment.unallocated_amount))
+		.where(
+			(payment.docstatus == 1)
+			& (payment.coach_job == job)
+			& (payment.payment_type == "Receive")
+			& (payment.party_type == "Customer")
+		)
+	).run()[0][0] or 0.0
+	received = flt(received) + flt(unallocated)
 
 	values = {"advance_received": received, "balance_due": 0}
 	if order and frappe.db.get_value("Sales Order", order, "docstatus") == 1:

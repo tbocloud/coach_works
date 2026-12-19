@@ -30,7 +30,7 @@
   "advance_received",
   "balance_due",
   "delivered_on",
-  "qc_entered_on",
+  "qc_passed_by",
   "column_break_3",
   "estimate_cost",
   "actual_cost"
@@ -220,10 +220,11 @@
    "no_copy": 1
   },
   {
-   "fieldname": "qc_entered_on",
-   "fieldtype": "Datetime",
-   "label": "Quality Check Started On",
-   "description": "When the job last moved to Quality Check. Only an inspection passed after this counts.",
+   "fieldname": "qc_passed_by",
+   "fieldtype": "Link",
+   "options": "Quality Inspection",
+   "label": "Passed Quality Check",
+   "description": "The PASS inspection that lets the job be delivered. Cleared when the job goes back to Quality Check or to work.",
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1
@@ -250,7 +251,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-19 18:00:00.000000",
+ "modified": "2026-12-19 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Coach Job",

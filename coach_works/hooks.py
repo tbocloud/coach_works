@@ -44,6 +44,7 @@ doc_events = {
 	},
 	"Sales Invoice": {
 		"before_validate": "coach_works.events.sales_invoice_before_validate",
+		"validate": "coach_works.events.sales_invoice_validate",
 		"on_submit": "coach_works.events.sales_invoice_on_submit",
 		"on_cancel": "coach_works.events.sales_invoice_on_cancel",
 	},
@@ -51,6 +52,7 @@ doc_events = {
 		"before_validate": "coach_works.events.delivery_note_before_validate",
 		"validate": "coach_works.events.delivery_note_validate",
 		"on_submit": "coach_works.events.delivery_note_on_submit",
+		"before_cancel": "coach_works.events.delivery_note_before_cancel",
 		"on_cancel": "coach_works.events.delivery_note_on_cancel",
 	},
 	"Job Card": {
