@@ -49,11 +49,11 @@
    "fieldtype": "Column Break"
   },
   {
-   "default": "Coach Works Build",
    "fieldname": "body_work_item_group",
    "fieldtype": "Link",
    "label": "Item Group For Builds",
-   "options": "Item Group"
+   "options": "Item Group",
+   "description": "Filled in as Coach Works Build when the app is installed."
   },
   {
    "fieldname": "quotation_print_format",

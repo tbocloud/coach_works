@@ -128,12 +128,17 @@ def sync_payment_terms():
 
 
 def sync_settings():
+	"""The item group has no default in the DocType: singles are saved before it exists."""
 	settings = frappe.get_single("Coach Works Settings")
-	if settings.company:
-		return
-	settings.company = frappe.defaults.get_global_default("company") or frappe.db.get_value(
-		"Company", {}, "name"
-	)
-	if settings.company:
+	changed = False
+	if not settings.company:
+		settings.company = frappe.defaults.get_global_default("company") or frappe.db.get_value(
+			"Company", {}, "name"
+		)
+		changed = bool(settings.company)
+	if not settings.body_work_item_group and frappe.db.exists("Item Group", BUILD_ITEM_GROUP):
+		settings.body_work_item_group = BUILD_ITEM_GROUP
+		changed = True
+	if changed:
 		settings.flags.ignore_permissions = True
 		settings.save()
