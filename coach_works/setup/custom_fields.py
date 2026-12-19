@@ -1,7 +1,7 @@
 """Custom fields Coach Works adds to standard ERPNext DocTypes.
 
-`apply` runs on every migrate and is safe to repeat. The `coach_job` links are added together
-with the Coach Job DocType (Task 6), since a Link to a missing DocType cannot be saved.
+`apply` runs on every migrate and is safe to repeat. Every document of a job carries a read-only
+`coach_job` link, which the Coach Job Connections tab counts.
 """
 
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -58,6 +58,7 @@ CUSTOM_FIELDS = {
 		},
 	],
 	"Job Card": [
+		# the coach_job link is put first in this list (see COACH_JOB_LINKS): coach_supervisor fetches from it
 		{
 			"fieldname": "coach_supervisor",
 			"label": "Supervisor",
@@ -65,6 +66,7 @@ CUSTOM_FIELDS = {
 			"options": "Employee",
 			"read_only": 1,
 			"no_copy": 1,
+			"fetch_from": "coach_job.supervisor",
 			"insert_after": "employee",
 		}
 	],
@@ -156,6 +158,40 @@ CUSTOM_FIELDS = {
 		}
 	],
 }
+
+# DocType -> field the `coach_job` link goes after (all present in ERPNext 16)
+COACH_JOB_LINKS = {
+	"Quotation": "order_type",
+	"Sales Order": "order_type",
+	"Delivery Note": "customer_name",
+	"Sales Invoice": "customer_name",
+	"Payment Entry": "party_name",
+	"Work Order": "sales_order",
+	"Job Card": "work_order",
+	"Stock Entry": "purpose",
+	"Purchase Order": "supplier_name",
+	"Subcontracting Order": "supplier_name",
+	"Quality Inspection": "reference_name",
+	"Project": "project_name",
+}
+
+
+def coach_job_link(doctype: str, insert_after: str) -> dict:
+	return {
+		"fieldname": "coach_job",
+		"label": "Coach Job",
+		"fieldtype": "Link",
+		"options": "Coach Job",
+		"read_only": 1,
+		# a revised Quotation keeps its job; every other document is linked by the code that makes it
+		"no_copy": 0 if doctype == "Quotation" else 1,
+		"search_index": 1,
+		"insert_after": insert_after,
+	}
+
+
+for _doctype, _insert_after in COACH_JOB_LINKS.items():
+	CUSTOM_FIELDS.setdefault(_doctype, []).insert(0, coach_job_link(_doctype, _insert_after))
 
 
 def apply():

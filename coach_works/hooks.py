@@ -18,6 +18,8 @@ add_to_apps_screen = [
 	}
 ]
 
+doctype_js = {"Lead": "public/js/lead.js"}
+
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 

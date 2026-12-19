@@ -1,0 +1,187 @@
+frappe.provide("coach_works.coach_job");
+
+Object.assign(coach_works.coach_job, {
+	METHODS: "coach_works.job_work.doctype.coach_job.coach_job",
+	STAGE_METHODS: "coach_works.services.stage",
+	MANAGER_ROLES: ["Coach Manager", "System Manager"],
+
+	/*
+	 * The one primary button for each stage. Later tasks register their entry here:
+	 *   Enquiry / Estimating -> Make Estimate (Task 5)
+	 *   Ordered              -> Start Work
+	 *   In Work              -> Issue Materials
+	 *   Quality Check        -> Quality Check
+	 *   Ready                -> Deliver
+	 *   Delivered            -> Make Invoice (only when the job has no invoice yet)
+	 * Each entry is { label, show(frm) (optional), action(frm) }.
+	 */
+	primary_action_for_stage: {},
+
+	_stages: null,
+
+	async get_stages() {
+		if (!this._stages) {
+			this._stages = await frappe.db.get_list("Work Stage", {
+				fields: ["name", "sequence", "job_status"],
+				order_by: "sequence asc",
+				limit: 0,
+			});
+		}
+		return this._stages;
+	},
+
+	show_stage_track(frm, stages) {
+		const current = stages.find((s) => s.name === frm.doc.stage);
+		const flow = stages.filter((s) => s.job_status !== "Cancelled");
+		const esc = frappe.utils.escape_html;
+		let html;
+		if (current && current.job_status === "Cancelled") {
+			html = `<span class="indicator-pill red">${esc(__(current.name))}</span>`;
+		} else {
+			html = flow
+				.map((s) => {
+					const done = current && s.sequence < current.sequence;
+					const now = current && s.name === current.name;
+					const style = now
+						? "font-weight:600;color:var(--text-color)"
+						: done
+						? "color:var(--text-muted)"
+						: "color:var(--text-light)";
+					const mark = done ? "✓ " : now ? "● " : "";
+					return `<span style="${style}">${mark}${esc(__(s.name))}</span>`;
+				})
+				.join(`<span class="text-muted" style="margin:0 8px">›</span>`);
+		}
+
+		const late = this.days_late(frm);
+		if (late > 0) {
+			html += `<div class="text-danger" style="margin-top:6px">${__(
+				"Promised delivery was {0} ({1} days ago).",
+				[frappe.datetime.str_to_user(frm.doc.promised_date), late]
+			)}</div>`;
+		}
+		frm.dashboard.set_headline_alert(`<div style="line-height:1.8">${html}</div>`);
+	},
+
+	days_late(frm) {
+		if (!frm.doc.promised_date || frm.doc.status !== "Open") return 0;
+		return frappe.datetime.get_day_diff(frappe.datetime.get_today(), frm.doc.promised_date);
+	},
+
+	add_primary_button(frm) {
+		const entry = this.primary_action_for_stage[frm.doc.stage];
+		if (!entry || (entry.show && !entry.show(frm))) return;
+		frm.add_custom_button(__(entry.label), () => entry.action(frm)).addClass("btn-primary");
+	},
+
+	add_job_buttons(frm) {
+		if (frm.doc.delivered_on && frm.doc.status !== "Cancelled") {
+			frm.add_custom_button(
+				__("Warranty Job"),
+				() => this.new_follow_up_job(frm, "Warranty Service"),
+				__("Job")
+			);
+			frm.add_custom_button(
+				__("Paid Rework Job"),
+				() => this.new_follow_up_job(frm, "Paid Rework"),
+				__("Job")
+			);
+		}
+		if (frm.doc.customer_vehicle) {
+			frm.add_custom_button(
+				__("Open Vehicle"),
+				() => frappe.set_route("Form", "Customer Vehicle", frm.doc.customer_vehicle),
+				__("Job")
+			);
+		}
+	},
+
+	new_follow_up_job(frm, job_type) {
+		frappe.new_doc("Coach Job", {
+			job_type,
+			customer: frm.doc.customer,
+			customer_vehicle: frm.doc.customer_vehicle,
+			what_is_built: frm.doc.what_is_built,
+			original_job: frm.doc.name,
+			supervisor: frm.doc.supervisor,
+		});
+	},
+
+	add_change_stage_menu(frm, stages) {
+		if (!frappe.user.has_role(this.MANAGER_ROLES)) return;
+		frm.page.add_menu_item(__("Change Stage"), () => {
+			frappe.prompt(
+				{
+					fieldname: "stage",
+					fieldtype: "Select",
+					label: __("New Stage"),
+					options: stages.map((s) => s.name).filter((name) => name !== frm.doc.stage),
+					reqd: 1,
+				},
+				async ({ stage }) => {
+					if (frm.is_dirty()) await frm.save();
+					await frappe.call({
+						method: `${this.STAGE_METHODS}.change_stage`,
+						args: { job: frm.doc.name, stage },
+					});
+					frappe.show_alert({ message: __("Moved to {0}", [__(stage)]), indicator: "green" });
+					frm.reload_doc();
+				},
+				__("Change Stage"),
+				__("Change")
+			);
+		});
+	},
+});
+
+frappe.ui.form.on("Coach Job", {
+	setup(frm) {
+		frm.set_query("customer_vehicle", () =>
+			frm.doc.customer ? { filters: { customer: frm.doc.customer } } : {}
+		);
+		frm.set_query("original_job", () => {
+			const filters = { name: ["!=", frm.doc.name] };
+			if (frm.doc.customer) filters.customer = frm.doc.customer;
+			return { filters };
+		});
+		frm.set_query("build_template", () => ({ filters: { disabled: 0 } }));
+	},
+
+	async refresh(frm) {
+		if (frm.is_new()) {
+			frm.set_intro(__("Pick the customer and the vehicle, then save."), "blue");
+			return;
+		}
+		frm.set_intro("");
+		// a second refresh while the stages load must not add the buttons twice
+		const token = (frm._cw_refresh = (frm._cw_refresh || 0) + 1);
+		const stages = await coach_works.coach_job.get_stages();
+		if (token !== frm._cw_refresh) return;
+		coach_works.coach_job.show_stage_track(frm, stages);
+		coach_works.coach_job.add_primary_button(frm);
+		coach_works.coach_job.add_job_buttons(frm);
+		coach_works.coach_job.add_change_stage_menu(frm, stages);
+	},
+
+	async customer_vehicle(frm) {
+		if (!frm.doc.customer_vehicle || frm.doc.customer) return;
+		const { message } = await frappe.db.get_value(
+			"Customer Vehicle",
+			frm.doc.customer_vehicle,
+			"customer"
+		);
+		if (message && message.customer) frm.set_value("customer", message.customer);
+	},
+
+	async customer(frm) {
+		if (!frm.doc.customer_vehicle) return;
+		const { message } = await frappe.db.get_value(
+			"Customer Vehicle",
+			frm.doc.customer_vehicle,
+			"customer"
+		);
+		if (message && message.customer && message.customer !== frm.doc.customer) {
+			frm.set_value("customer_vehicle", "");
+		}
+	},
+});

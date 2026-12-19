@@ -1,0 +1,88 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 14:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "istable": 1,
+ "editable_grid": 1,
+ "field_order": [
+  "problem_area",
+  "description",
+  "column_break_1",
+  "original_job_card",
+  "original_workers",
+  "original_supervisor",
+  "original_date",
+  "original_hours"
+ ],
+ "fields": [
+  {
+   "fieldname": "problem_area",
+   "fieldtype": "Link",
+   "label": "Problem Area",
+   "options": "Operation",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "What Is Wrong",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "original_job_card",
+   "fieldtype": "Link",
+   "label": "Original Job Card",
+   "options": "Job Card",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "original_workers",
+   "fieldtype": "Small Text",
+   "label": "Who Did It",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "original_supervisor",
+   "fieldtype": "Link",
+   "label": "Original Supervisor",
+   "options": "Employee",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "original_date",
+   "fieldtype": "Date",
+   "label": "Done On",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "original_hours",
+   "fieldtype": "Float",
+   "label": "Hours Spent",
+   "precision": "2",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-19 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Coach Job Issue",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

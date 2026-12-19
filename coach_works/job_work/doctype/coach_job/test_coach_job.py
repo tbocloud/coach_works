@@ -1,8 +1,7 @@
 import frappe
-from frappe.utils import add_months, getdate, today
-
 from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import add_months, getdate, today
 
 from coach_works.tests.factory import (
 	COMPANY,
