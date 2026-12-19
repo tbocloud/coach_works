@@ -219,3 +219,29 @@ def make_job_from_lead(lead: str) -> str:
 		}
 	).insert()
 	return job.name
+
+
+@frappe.whitelist()
+def make_estimate(job: str, estimate_type: str = "Initial") -> str:
+	"""Start a Build Estimate for a Coach Job, with the job's template filled in. Returns its name."""
+	from coach_works.services.stage import set_stage
+
+	if estimate_type not in ("Initial", "Additional"):
+		frappe.throw(_("Estimate type must be Initial or Additional"))
+	job_doc = frappe.get_doc("Coach Job", job)
+	job_doc.check_permission("read")
+	frappe.has_permission("Build Estimate", "create", throw=True)
+
+	estimate = frappe.get_doc(
+		{
+			"doctype": "Build Estimate",
+			"coach_job": job_doc.name,
+			"estimate_type": estimate_type,
+			"build_template": job_doc.build_template,
+		}
+	).insert()
+
+	if estimate_type == "Initial" and job_doc.stage == FIRST_STAGE:
+		# the stage is written by set_stage only; it uses db_set, so the user needs no write right on the job
+		set_stage(job_doc, "Estimating")
+	return estimate.name

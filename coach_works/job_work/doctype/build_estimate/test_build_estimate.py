@@ -40,7 +40,10 @@ class TestBuildEstimate(ERPNextTestSuite):
 		ws = make_workstation("_Test Coach WS", "Work In Progress - _TC", 100)
 		paint = make_operation("_Test Coach Paint", ws)
 		doc = make_estimate(overhead_percent=10)
-		doc.append("operations", {"operation": paint, "workstation": ws, "execution": "Subcontract", "subcontract_rate": 5000})
+		doc.append(
+			"operations",
+			{"operation": paint, "workstation": ws, "execution": "Subcontract", "subcontract_rate": 5000},
+		)
 		doc.insert()
 
 		self.assertEqual(doc.status, "Draft")

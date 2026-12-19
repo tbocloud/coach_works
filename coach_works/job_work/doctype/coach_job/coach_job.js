@@ -15,7 +15,10 @@ Object.assign(coach_works.coach_job, {
 	 *   Delivered            -> Make Invoice (only when the job has no invoice yet)
 	 * Each entry is { label, show(frm) (optional), action(frm) }.
 	 */
-	primary_action_for_stage: {},
+	primary_action_for_stage: {
+		Enquiry: { label: "Make Estimate", action: (frm) => coach_works.coach_job.make_estimate(frm) },
+		Estimating: { label: "Make Estimate", action: (frm) => coach_works.coach_job.make_estimate(frm) },
+	},
 
 	_stages: null,
 
@@ -72,6 +75,16 @@ Object.assign(coach_works.coach_job, {
 		const entry = this.primary_action_for_stage[frm.doc.stage];
 		if (!entry || (entry.show && !entry.show(frm))) return;
 		frm.add_custom_button(__(entry.label), () => entry.action(frm)).addClass("btn-primary");
+	},
+
+	async make_estimate(frm) {
+		if (frm.is_dirty()) await frm.save();
+		const { message } = await frappe.call({
+			method: `${this.METHODS}.make_estimate`,
+			args: { job: frm.doc.name },
+			freeze: true,
+		});
+		frappe.set_route("Form", "Build Estimate", message);
 	},
 
 	add_job_buttons(frm) {

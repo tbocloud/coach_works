@@ -1,0 +1,65 @@
+frappe.ui.form.on("Build Estimate", {
+	setup(frm) {
+		// materials can only use operations entered in the Operations table
+		frm.set_query("operation", "materials", () => ({
+			filters: {
+				name: ["in", (frm.doc.operations || []).map((r) => r.operation).filter(Boolean)],
+			},
+		}));
+		frm.set_query("build_template", () => ({ filters: { disabled: 0 } }));
+	},
+
+	refresh(frm) {
+		if (frm.is_new()) return;
+		frm.set_intro("");
+		coach_works.build_estimate.show_totals(frm);
+		frm.page.add_menu_item(__("Copy from previous job"), () =>
+			coach_works.build_estimate.copy_from_previous_job(frm)
+		);
+		// Task 7 adds the primary "Make Quotation" button here, calling
+		// coach_works.services.selling.make_quotation
+	},
+});
+
+frappe.provide("coach_works.build_estimate");
+
+Object.assign(coach_works.build_estimate, {
+	show_totals(frm) {
+		const d = frm.doc;
+		if (!frappe.perm.has_perm("Build Estimate", 1, "read")) return;
+		const fmt = (v) => format_currency(v || 0);
+		const colour = d.margin < 0 ? "red" : d.margin_percent < 10 ? "orange" : "green";
+		frm.dashboard.set_headline_alert(
+			`<div style="line-height:1.8">
+				${__("Cost")}: <b>${fmt(d.total_cost)}</b> &nbsp;›&nbsp;
+				${__("Quoted price")}: <b>${fmt(d.quoted_price)}</b> &nbsp;›&nbsp;
+				${__("Margin")}: <span class="indicator-pill ${colour}">${fmt(d.margin)}
+				(${format_number(d.margin_percent || 0, null, 1)}%)</span>
+			</div>`
+		);
+	},
+
+	copy_from_previous_job(frm) {
+		frappe.prompt(
+			{
+				fieldname: "source_job",
+				fieldtype: "Link",
+				options: "Coach Job",
+				label: __("Previous Job"),
+				reqd: 1,
+				get_query: () => ({ filters: { name: ["!=", frm.doc.coach_job] } }),
+			},
+			async ({ source_job }) => {
+				if (frm.is_dirty()) await frm.save();
+				await frappe.call({
+					method: "coach_works.services.estimate.copy_from_job",
+					args: { estimate: frm.doc.name, source_job },
+				});
+				frappe.show_alert({ message: __("Copied from {0}", [source_job]), indicator: "green" });
+				frm.reload_doc();
+			},
+			__("Copy from previous job"),
+			__("Copy")
+		);
+	},
+});

@@ -1,0 +1,262 @@
+{
+ "actions": [],
+ "autoname": "BE-.YYYY.-.####",
+ "creation": "2026-12-19 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "coach_job",
+  "estimate_type",
+  "build_template",
+  "column_break_1",
+  "status",
+  "reject_reason",
+  "section_operations",
+  "operations",
+  "section_materials",
+  "materials",
+  "section_quote",
+  "quote_lines",
+  "section_totals",
+  "material_cost",
+  "labour_cost",
+  "subcontract_cost",
+  "overhead_percent",
+  "overhead_amount",
+  "column_break_2",
+  "total_cost",
+  "quoted_price",
+  "margin",
+  "margin_percent"
+ ],
+ "fields": [
+  {
+   "fieldname": "coach_job",
+   "fieldtype": "Link",
+   "label": "Coach Job",
+   "options": "Coach Job",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "estimate_type",
+   "fieldtype": "Select",
+   "label": "Estimate Type",
+   "options": "Initial\nAdditional",
+   "default": "Initial",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "build_template",
+   "fieldtype": "Link",
+   "label": "Build Template",
+   "options": "Build Template"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nQuoted\nAccepted\nRejected",
+   "default": "Draft",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reject_reason",
+   "fieldtype": "Small Text",
+   "label": "Reject Reason",
+   "depends_on": "eval:doc.status=='Rejected'",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_operations",
+   "fieldtype": "Section Break",
+   "label": "Operations"
+  },
+  {
+   "fieldname": "operations",
+   "fieldtype": "Table",
+   "label": "Operations",
+   "options": "Build Estimate Operation"
+  },
+  {
+   "fieldname": "section_materials",
+   "fieldtype": "Section Break",
+   "label": "Materials"
+  },
+  {
+   "fieldname": "materials",
+   "fieldtype": "Table",
+   "label": "Materials",
+   "options": "Build Estimate Material"
+  },
+  {
+   "fieldname": "section_quote",
+   "fieldtype": "Section Break",
+   "label": "Quotation Lines"
+  },
+  {
+   "fieldname": "quote_lines",
+   "fieldtype": "Table",
+   "label": "Quotation Lines",
+   "options": "Build Estimate Quote Line"
+  },
+  {
+   "fieldname": "section_totals",
+   "fieldtype": "Section Break",
+   "label": "Cost and Margin",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "material_cost",
+   "fieldtype": "Currency",
+   "label": "Material Cost",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "labour_cost",
+   "fieldtype": "Currency",
+   "label": "Labour Cost",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "subcontract_cost",
+   "fieldtype": "Currency",
+   "label": "Subcontract Cost",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "overhead_percent",
+   "fieldtype": "Percent",
+   "label": "Overhead %",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "overhead_amount",
+   "fieldtype": "Currency",
+   "label": "Overhead Amount",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break",
+   "label": "",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "total_cost",
+   "fieldtype": "Currency",
+   "label": "Total Cost",
+   "permlevel": 1,
+   "read_only": 1,
+   "bold": 1
+  },
+  {
+   "fieldname": "quoted_price",
+   "fieldtype": "Currency",
+   "label": "Quoted Price (without GST)",
+   "permlevel": 1,
+   "read_only": 1,
+   "bold": 1
+  },
+  {
+   "fieldname": "margin",
+   "fieldtype": "Currency",
+   "label": "Margin",
+   "permlevel": 1,
+   "read_only": 1,
+   "bold": 1
+  },
+  {
+   "fieldname": "margin_percent",
+   "fieldtype": "Percent",
+   "label": "Margin %",
+   "permlevel": 1,
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-19 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Build Estimate",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Coach Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Coach Office",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Coach Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Coach Office",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  }
+ ],
+ "quick_entry": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "coach_job",
+ "track_changes": 1
+}

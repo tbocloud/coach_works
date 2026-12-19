@@ -2,6 +2,7 @@
 
 import frappe
 from frappe import _
+from frappe.model import child_table_fields, default_fields
 from frappe.utils import flt
 
 
@@ -84,3 +85,71 @@ def compute_row_amounts(doc) -> None:
 		row.labour_cost = flt(row.planned_hours) * flt(row.labour_rate)
 	for row in doc.get("materials") or []:
 		row.amount = flt(row.qty) * flt(row.rate)
+
+
+GST_DIVISOR = 1.18
+CHILD_TABLES = ("operations", "materials", "quote_lines")
+_ROW_SKIP = frozenset(default_fields) | frozenset(child_table_fields)
+
+
+def net_rate(line) -> float:
+	"""The GST-exclusive rate of a quotation line."""
+	rate = flt(line.get("rate"))
+	if line.get("price_includes_gst"):
+		return flt(round(rate / GST_DIVISOR, 2))
+	return rate
+
+
+def compute_totals(doc) -> None:
+	"""Fill the cost, price and margin totals of a Build Estimate."""
+	doc.labour_cost = sum(
+		flt(r.planned_hours) * flt(r.labour_rate)
+		for r in doc.get("operations") or []
+		if (r.execution or "In-house") == "In-house"
+	)
+	doc.subcontract_cost = sum(flt(r.subcontract_rate) for r in doc.get("operations") or [])
+	doc.material_cost = sum(flt(r.qty) * flt(r.rate) for r in doc.get("materials") or [])
+	direct = flt(doc.material_cost) + flt(doc.labour_cost) + flt(doc.subcontract_cost)
+	doc.overhead_amount = direct * flt(doc.overhead_percent) / 100
+	doc.total_cost = direct + flt(doc.overhead_amount)
+	doc.quoted_price = flt(sum(flt(r.qty) * net_rate(r) for r in doc.get("quote_lines") or []))
+	doc.margin = flt(doc.quoted_price) - flt(doc.total_cost)
+	doc.margin_percent = flt(doc.margin) / flt(doc.quoted_price) * 100 if doc.quoted_price else 0
+
+
+def _copy_rows(target, source) -> None:
+	for table in CHILD_TABLES:
+		target.set(table, [])
+		for row in source.get(table) or []:
+			target.append(table, {k: v for k, v in row.as_dict().items() if k not in _ROW_SKIP})
+
+
+def fill_from_template(doc, template: str) -> None:
+	"""Copy the template's three tables into an estimate that has no rows yet."""
+	if any(doc.get(table) for table in CHILD_TABLES):
+		return
+	_copy_rows(doc, frappe.get_cached_doc("Build Template", template))
+
+
+@frappe.whitelist()
+def copy_from_job(estimate: str, source_job: str) -> None:
+	"""Replace the rows of a Draft estimate with those of the latest Accepted estimate of another job."""
+	doc = frappe.get_doc("Build Estimate", estimate)
+	doc.check_permission("write")
+	if doc.status != "Draft":
+		frappe.throw(_("Rows can only be copied into a Draft estimate"), title=_("Cannot copy"))
+
+	latest = frappe.get_list(
+		"Build Estimate",
+		filters={"coach_job": source_job, "status": "Accepted", "name": ("!=", doc.name)},
+		pluck="name",
+		order_by="creation desc",
+		limit=1,
+	)
+	if not latest:
+		frappe.throw(
+			_("Job {0} has no accepted estimate to copy from").format(frappe.bold(source_job)),
+			title=_("Nothing to copy"),
+		)
+	_copy_rows(doc, frappe.get_doc("Build Estimate", latest[0]))
+	doc.save()
