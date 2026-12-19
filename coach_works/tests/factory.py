@@ -292,3 +292,35 @@ def make_additional_quotation(job, quote_lines: list | None = None):
 	quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
 	quotation.submit()
 	return frappe.get_doc("Build Estimate", estimate.name), quotation
+
+
+def finish_job(job: str, workers: dict | None = None, store: str = "Stores - _TC") -> str:
+	"""Start an ordered job's work and finish BUILD_OPERATIONS in order, one hour each.
+
+	`workers` maps an operation to the Employee who logs its time. The job ends in Quality Check.
+	Returns the Work Order.
+	"""
+	from coach_works.services.production import finish_operation, get_start_plan, issue_materials, start_work
+
+	workers = workers or {}
+	work_order = start_work(job, get_start_plan(job), store)
+	cards = {
+		row.operation: row.name
+		for row in frappe.get_all("Job Card", filters={"work_order": work_order}, fields=["name", "operation"])
+	}
+	for hour, (operation, _workstation) in enumerate(BUILD_OPERATIONS, start=8):
+		card = cards[operation]
+		if hour > 8:  # Start Work issued the first operation's materials
+			issue_materials(card, store)
+		doc = frappe.get_doc("Job Card", card)
+		doc.append(
+			"time_logs",
+			{
+				"from_time": f"2026-12-01 {hour:02d}:00:00",
+				"to_time": f"2026-12-01 {hour:02d}:59:00",
+				"employee": workers.get(operation),
+			},
+		)
+		doc.save()
+		finish_operation(card)
+	return work_order
