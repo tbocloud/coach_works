@@ -401,8 +401,9 @@ def make_warranty_job(original, with_estimate: bool = True):
 def enable_perpetual_inventory(testcase, company: str = COMPANY) -> None:
 	"""Turn on perpetual inventory for `company` for one test (a warranty write-off needs its GL).
 
-	Call before any stock is received. The company's cached values and ERPNext's per-request flag
-	are cleared again after the test's rollback.
+	Also sets the accounts it needs: stock in hand, stock adjustment and the default operating cost
+	account (each Manufacture entry's operating cost row). Call before any stock is received. The
+	company's cached values and ERPNext's per-request flag are cleared again after the test's rollback.
 	"""
 	accounts = {"enable_perpetual_inventory": 1}
 	for field, account_name, account_type, root_type in (
@@ -411,6 +412,11 @@ def enable_perpetual_inventory(testcase, company: str = COMPANY) -> None:
 	):
 		if not frappe.db.get_value("Company", company, field):
 			accounts[field] = _leaf_account_of_type(company, account_name, account_type, root_type)
+	# each operation's Manufacture entry books its operating cost to this account
+	if not frappe.db.get_value("Company", company, "default_operating_cost_account"):
+		accounts["default_operating_cost_account"] = make_expense_account(
+			"_Test Coach Operating Costs", company
+		)
 	frappe.db.set_value("Company", company, accounts)
 	_clear_perpetual_inventory_cache(company)
 	testcase.addCleanup(_clear_perpetual_inventory_cache, company)

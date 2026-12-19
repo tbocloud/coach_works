@@ -163,6 +163,14 @@ class TestWarranty(ERPNextTestSuite):
 		self.assertEqual(self.stage(), "Ready")
 		self.assertEqual(get_stock_balance(self.fg, FG_WAREHOUSE), 1)
 
+	def test_work_needs_the_operating_cost_account(self):
+		# with perpetual inventory each finished operation books its operating cost to this account
+		frappe.db.set_value("Company", "_Test Company", "default_operating_cost_account", None)
+		frappe.clear_document_cache("Company", "_Test Company")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			finish_job(self.job.name)
+		self.assertIn("Default Operating Cost Account", str(caught.exception))
+
 	def test_leftover_build_stock_is_written_off(self):
 		self.to_ready()
 		# what a Closed additional Work Order left in the finished goods store

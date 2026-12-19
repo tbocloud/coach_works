@@ -6,6 +6,7 @@ from a small submitted BOM (its materials plus the previous step's output); the 
 the job's finished good from materials listed on the main BOM itself.
 """
 
+import erpnext
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
@@ -160,6 +161,7 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 	fg_warehouse = _check_warehouse(settings.fg_warehouse, company, _("the finished goods store"))
 	for step in steps:
 		_check_warehouse(step.wip_warehouse, company, _("the work store of {0}").format(step.operation))
+	require_operating_cost_account(company)
 
 	fg = build_item(doc, job_doc)
 	_refuse_open_work_order(fg)
@@ -1050,6 +1052,8 @@ def finish_operation(job_card: str) -> str:
 			title=_("Materials not issued"),
 		)
 
+	require_operating_cost_account(jc.company)
+
 	now = now_datetime()
 	for row in jc.time_logs:
 		if row.from_time and not row.to_time:
@@ -1069,6 +1073,24 @@ def finish_operation(job_card: str) -> str:
 	if jc.get("coach_job") and jc.finished_good == production_item:
 		move_to_quality_check(jc.coach_job, jc.work_order)
 	return entry["name"]
+
+
+def require_operating_cost_account(company: str) -> None:
+	"""With perpetual inventory each finished operation books its operating cost to an account.
+
+	ERPNext takes the company's Default Operating Cost Account for it; when that is blank the
+	Manufacture entry fails with "Account is required".
+	"""
+	if not erpnext.is_perpetual_inventory_enabled(company):
+		return
+	if frappe.get_cached_value("Company", company, "default_operating_cost_account"):
+		return
+	frappe.throw(
+		_(
+			"Set the Default Operating Cost Account on company {0} first. The cost of each finished operation is booked to it."
+		).format(frappe.bold(company)),
+		title=_("Account missing"),
+	)
 
 
 def _refuse_finished(jc) -> None:
