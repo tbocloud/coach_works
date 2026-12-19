@@ -8,7 +8,7 @@ import os
 import frappe
 
 from coach_works.setup import custom_fields
-from coach_works.setup.roles import sync_roles
+from coach_works.setup.roles import sync_permissions, sync_roles
 
 # (stage, colour, job status)
 STAGES = [
@@ -50,6 +50,7 @@ def after_migrate():
 	sync_module_def()
 	sync_roles()
 	custom_fields.apply()
+	sync_permissions()
 	sync_work_stages()
 	sync_vehicle_types()
 	sync_item_group()
@@ -65,8 +66,15 @@ def sync_module_def():
 
 
 def sync_work_stages():
+	"""Create missing stages; bring existing ones in line with STAGES (order, status, colour)."""
 	for idx, (stage, color, status) in enumerate(STAGES, start=1):
 		if frappe.db.exists("Work Stage", stage):
+			frappe.db.set_value(
+				"Work Stage",
+				stage,
+				{"sequence": idx * 10, "job_status": status, "color": color},
+				update_modified=False,
+			)
 			continue
 		frappe.get_doc(
 			{

@@ -70,17 +70,17 @@ CUSTOM_FIELDS = {
 	],
 	"Employee": [
 		{
-			"fieldname": "coach_works_section",
+			# its own tab, after the last stored field of the Exit tab, so no standard field falls inside it
+			"fieldname": "coach_works_tab",
 			"label": "Coach Works",
-			"fieldtype": "Section Break",
-			"collapsible": 1,
-			"insert_after": "employee_name",
+			"fieldtype": "Tab Break",
+			"insert_after": "old_parent",
 		},
 		{
 			"fieldname": "is_coach_worker",
 			"label": "Is a Coach Works Worker",
 			"fieldtype": "Check",
-			"insert_after": "coach_works_section",
+			"insert_after": "coach_works_tab",
 		},
 		{
 			"fieldname": "app_pin",

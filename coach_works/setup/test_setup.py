@@ -2,7 +2,8 @@ import frappe
 
 from coach_works.install import STAGES
 from coach_works.setup.custom_fields import CUSTOM_FIELDS
-from coach_works.setup.roles import ROLES
+from coach_works.patches.v2_0.remove_v1 import migrate_stages
+from coach_works.setup.roles import ROLES, sync_permissions
 from coach_works.tests.factory import setup_coach_settings
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -59,3 +60,31 @@ class TestSetup(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.db.get_value("Account", settings.warranty_expense_account, "root_type"), "Expense"
 		)
+
+	def test_old_stages_are_migrated_in_order(self):
+		for stage in ("Ordered", "In Work"):
+			frappe.delete_doc("Work Stage", stage, force=True)
+		for name, sequence in (("Approved", 30), ("Build", 40), ("Paint / Finishing", 50)):
+			frappe.get_doc(
+				{"doctype": "Work Stage", "stage_name": name, "sequence": sequence, "job_status": "Open"}
+			).insert()
+		for name, sequence in (("Ready", 60), ("Delivered", 70), ("Cancelled", 80)):
+			frappe.db.set_value("Work Stage", name, "sequence", sequence)
+
+		migrate_stages()
+
+		names = frappe.get_all("Work Stage", fields=["name", "sequence"], order_by="sequence asc")
+		self.assertEqual([row.name for row in names], STAGE_NAMES)
+		self.assertFalse(frappe.db.exists("Work Stage", "Paint / Finishing"))
+
+	def test_employee_cost_permissions(self):
+		sync_permissions()
+		for role in ("Coach Manager", "Coach Office"):
+			for level in (0, 1):
+				self.assertTrue(
+					frappe.db.exists(
+						"Custom DocPerm",
+						{"parent": "Employee", "role": role, "permlevel": level, "read": 1},
+					),
+					f"{role} level {level}",
+				)

@@ -21,6 +21,7 @@ def execute():
 	remove_doctypes()
 	remove_custom_fields()
 	move_roles()
+	migrate_stages()
 
 
 def remove_reports():
@@ -53,17 +54,42 @@ def move_roles():
 	for old, new in V1_ROLES.items():
 		if not frappe.db.exists("Role", old):
 			continue
-		for user in frappe.get_all("Has Role", filters={"role": old, "parenttype": "User"}, pluck="parent"):
-			if frappe.db.exists("Has Role", {"parent": user, "parenttype": "User", "role": new}):
-				continue
-			frappe.get_doc(
-				{
-					"doctype": "Has Role",
-					"parent": user,
-					"parenttype": "User",
-					"parentfield": "roles",
-					"role": new,
-				}
-			).insert(ignore_permissions=True)
-		frappe.db.delete("Has Role", {"role": old})
+		# only users and role profiles: the Page's own role rows are written from its JSON
+		for parenttype in ("User", "Role Profile"):
+			for parent in frappe.get_all(
+				"Has Role", filters={"role": old, "parenttype": parenttype}, pluck="parent"
+			):
+				if frappe.db.exists("Has Role", {"parent": parent, "parenttype": parenttype, "role": new}):
+					continue
+				frappe.get_doc(
+					{
+						"doctype": "Has Role",
+						"parent": parent,
+						"parenttype": parenttype,
+						"parentfield": "roles",
+						"role": new,
+					}
+				).insert(ignore_permissions=True)
+			frappe.db.delete("Has Role", {"role": old, "parenttype": parenttype})
+		frappe.db.delete("Custom DocPerm", {"role": old})
 		frappe.delete_doc("Role", old, force=True, ignore_permissions=True)
+
+
+# v1 stage -> v2 stage
+V1_STAGE_RENAMES = {"Approved": "Ordered", "Build": "In Work"}
+V1_STAGES_DROPPED = ["Paint / Finishing"]
+
+
+def migrate_stages():
+	"""Give an existing site's v1 stages their v2 names. `sync_work_stages` then sets the order."""
+	for old, new in V1_STAGE_RENAMES.items():
+		if frappe.db.exists("Work Stage", old) and not frappe.db.exists("Work Stage", new):
+			frappe.rename_doc("Work Stage", old, new, force=True, show_alert=False)
+			frappe.db.set_value("Work Stage", new, "stage_name", new)
+	for stage in V1_STAGES_DROPPED:
+		# the v1 jobs are gone, so nothing refers to it
+		if frappe.db.exists("Work Stage", stage):
+			frappe.delete_doc("Work Stage", stage, force=True, ignore_permissions=True)
+	from coach_works.install import sync_work_stages
+
+	sync_work_stages()

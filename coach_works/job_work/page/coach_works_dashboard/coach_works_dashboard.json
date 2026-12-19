@@ -15,10 +15,13 @@
    "role": "System Manager"
   },
   {
-   "role": "Job Work Manager"
+   "role": "Coach Manager"
   },
   {
-   "role": "Job Work User"
+   "role": "Coach Office"
+  },
+  {
+   "role": "Coach Supervisor"
   }
  ],
  "shared_page": 0,
