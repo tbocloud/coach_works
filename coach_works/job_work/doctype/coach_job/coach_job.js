@@ -6,6 +6,8 @@ Object.assign(coach_works.coach_job, {
 	PRODUCTION_METHODS: "coach_works.services.production",
 	QUALITY_METHODS: "coach_works.services.quality",
 	DELIVERY_METHODS: "coach_works.services.delivery",
+	WARRANTY_METHODS: "coach_works.services.warranty",
+	WARRANTY: "Warranty Service",
 	MANAGER_ROLES: ["Coach Manager", "System Manager"],
 	// extra work found during the build can be estimated in these stages
 	ADDITIONAL_WORK_STAGES: ["Ordered", "In Work", "Quality Check", "Ready"],
@@ -30,6 +32,11 @@ Object.assign(coach_works.coach_job, {
 			label: "Make Estimate",
 			show: () => frappe.model.can_create("Build Estimate"),
 			action: (frm) => coach_works.coach_job.make_estimate(frm),
+			warranty: {
+				label: "Start Work",
+				show: () => frappe.model.can_create("Work Order"),
+				action: (frm) => coach_works.coach_job.start_work(frm),
+			},
 		},
 		Ordered: {
 			label: "Start Work",
@@ -50,12 +57,19 @@ Object.assign(coach_works.coach_job, {
 			label: "Deliver",
 			show: () => frappe.model.can_create("Delivery Note"),
 			action: (frm) => coach_works.coach_job.deliver(frm),
+			warranty: {
+				label: "Deliver",
+				show: () => frappe.model.can_create("Stock Entry"),
+				action: (frm) => coach_works.coach_job.close_warranty_job(frm),
+			},
 		},
 		Delivered: {
 			label: "Make Invoice",
 			show: (frm) =>
 				frappe.model.can_create("Sales Invoice") && !(frm.doc.__onload || {}).has_invoice,
 			action: (frm) => coach_works.coach_job.make_invoice(frm),
+			// warranty work is free: no bill
+			warranty: null,
 		},
 	},
 
@@ -111,7 +125,10 @@ Object.assign(coach_works.coach_job, {
 	},
 
 	add_primary_button(frm) {
-		const entry = this.primary_action_for_stage[frm.doc.stage];
+		let entry = this.primary_action_for_stage[frm.doc.stage];
+		if (entry && frm.doc.job_type === this.WARRANTY && "warranty" in entry) {
+			entry = entry.warranty;
+		}
 		if (!entry || (entry.show && !entry.show(frm))) return;
 		frm.add_custom_button(__(entry.label), () => entry.action(frm)).addClass("btn-primary");
 	},
@@ -144,6 +161,26 @@ Object.assign(coach_works.coach_job, {
 				if (frm.is_dirty()) await frm.save();
 				await frappe.call({
 					method: `${this.DELIVERY_METHODS}.deliver`,
+					args: { job: frm.doc.name },
+					freeze: true,
+					freeze_message: __("Delivering..."),
+				});
+				frappe.show_alert({ message: __("Delivered"), indicator: "green" });
+				frm.reload_doc();
+			}
+		);
+	},
+
+	// warranty work is free: the finished work is written off to the original job, with no bill
+	close_warranty_job(frm) {
+		frappe.confirm(
+			__(
+				"Hand over the vehicle to the customer now? This is warranty work, so there is no bill. The job will be marked as delivered."
+			),
+			async () => {
+				if (frm.is_dirty()) await frm.save();
+				await frappe.call({
+					method: `${this.WARRANTY_METHODS}.close_warranty_job`,
 					args: { job: frm.doc.name },
 					freeze: true,
 					freeze_message: __("Delivering..."),
@@ -427,7 +464,8 @@ Object.assign(coach_works.coach_job, {
 	},
 
 	async add_additional_work_buttons(frm, is_current) {
-		if (frm.doc.status !== "Open") return;
+		// additional work is quoted and billed; a warranty job is free and has neither
+		if (frm.doc.status !== "Open" || frm.doc.job_type === this.WARRANTY) return;
 		if (
 			this.ADDITIONAL_WORK_STAGES.includes(frm.doc.stage) &&
 			frappe.model.can_create("Build Estimate")

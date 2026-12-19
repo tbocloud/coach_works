@@ -20,6 +20,7 @@ from coach_works.services.taxes import fill_and_total
 READY_STAGE = "Ready"
 DELIVERED_STAGE = "Delivered"
 PASS = "PASS"
+WARRANTY = "Warranty Service"
 
 
 def has_qc_pass(job: str) -> bool:
@@ -68,6 +69,12 @@ def is_build_item(job: str, item_code: str | None) -> bool:
 	return bool(re.fullmatch(re.escape(f"BW-{job}") + r"(-A\d+)?", item_code))
 
 
+def refuse_warranty(job, message: str) -> None:
+	"""A warranty job is free: no delivery note and no bill. It is closed with warranty.close_warranty_job."""
+	if job.job_type == WARRANTY:
+		frappe.throw(message, title=_("Warranty job"))
+
+
 def _live_order(job) -> str:
 	if not job.sales_order or frappe.db.get_value("Sales Order", job.sales_order, "docstatus") != 1:
 		frappe.throw(_("This job has no order."), title=_("No order"))
@@ -82,6 +89,9 @@ def deliver(job: str) -> str:
 	frappe.has_permission("Delivery Note", "create", throw=True)
 	job_doc = frappe.get_doc("Coach Job", job)
 	job_doc.check_permission("read")
+	refuse_warranty(
+		job_doc, _("This is a warranty job. It is closed with Deliver on the job, without a delivery note.")
+	)
 	if stage != READY_STAGE:
 		frappe.throw(
 			_("The job can be delivered when it is Ready. It is at {0}.").format(frappe.bold(_(stage))),
@@ -181,6 +191,7 @@ def make_invoice(job: str) -> str:
 	frappe.has_permission("Sales Invoice", "create", throw=True)
 	job_doc = frappe.get_doc("Coach Job", job)
 	job_doc.check_permission("read")
+	refuse_warranty(job_doc, _("This is a warranty job. Warranty work is free, so there is no bill."))
 
 	# a locking read sees the draft the first click committed (a plain read may not)
 	draft = frappe.db.get_value(
