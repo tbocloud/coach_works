@@ -167,6 +167,43 @@ class TestAdditionalWork(ERPNextTestSuite):
 		move_to_quality_check(self.job.name, extra_order)
 		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "stage"), "Quality Check")
 
+	def test_a_stopped_additional_work_order_keeps_the_job_in_work(self):
+		additional, quotation = make_additional_quotation(self.job)
+		accept_quotation(quotation.name)
+		extra_order = start_additional(self.job.name, additional.name)
+		# Stopped is only paused: it can be restarted, so its work is not done
+		frappe.db.set_value("Work Order", extra_order, "status", "Stopped")
+		move_to_quality_check(self.job.name, self.main_work_order)
+		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "stage"), "In Work")
+
+	def test_a_closed_additional_work_order_can_be_started_again(self):
+		additional, quotation = make_additional_quotation(self.job)
+		accept_quotation(quotation.name)
+		extra_order = start_additional(self.job.name, additional.name)
+		self.assertEqual(additional_to_start(self.job.name), [])
+		frappe.db.set_value("Work Order", extra_order, "status", "Closed")
+		self.assertEqual(additional_to_start(self.job.name), [additional.name])
+
+	def test_no_additional_work_on_a_delivered_job(self):
+		additional, quotation = make_additional_quotation(self.job)
+		set_stage(self.job.name, "Delivered")
+		rows = frappe.db.count("Sales Order Item", {"parent": self.sales_order})
+		with self.assertRaises(frappe.ValidationError) as caught:
+			accept_quotation(quotation.name)
+		self.assertIn("no additional work can be added", str(caught.exception))
+		self.assertEqual(frappe.db.count("Sales Order Item", {"parent": self.sales_order}), rows)
+		self.assertEqual(frappe.db.get_value("Build Estimate", additional.name, "status"), "Quoted")
+
+	def test_no_additional_work_started_on_a_delivered_job(self):
+		additional, quotation = make_additional_quotation(self.job)
+		accept_quotation(quotation.name)
+		plan = get_start_plan(self.job.name, additional.name)
+		set_stage(self.job.name, "Delivered")
+		with self.assertRaises(frappe.ValidationError) as caught:
+			start_work(self.job.name, plan, STORE, estimate=additional.name)
+		self.assertIn("no additional work can be added", str(caught.exception))
+		self.assertEqual(frappe.db.count("Work Order", {"coach_job": self.job.name, "docstatus": 1}), 1)
+
 	def test_balance_due_includes_additional_work(self):
 		_additional, quotation = make_additional_quotation(self.job)
 		accept_quotation(quotation.name)
@@ -192,6 +229,8 @@ class TestAdditionalWorkRefusals(ERPNextTestSuite):
 		job, _estimate, _sales_order = make_ordered_job()
 		additional, quotation = make_additional_quotation(job)
 		accept_quotation(quotation.name)
-		with self.assertRaises(frappe.ValidationError):
-			start_additional(job.name, additional.name)
+		plan = get_start_plan(job.name, additional.name)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			start_work(job.name, plan, STORE, estimate=additional.name)
+		self.assertIn("Start the job's own work first", str(caught.exception))
 		self.assertFalse(frappe.db.exists("Work Order", {"coach_job": job.name}))

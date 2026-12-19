@@ -232,6 +232,7 @@ def _accept_additional(quotation, estimate, job) -> str:
 
 	from coach_works.events import update_job_money
 
+	refuse_closed_job(job)
 	order = _existing_order(job.name)
 	if not order:
 		frappe.throw(
@@ -279,7 +280,21 @@ def _accept_additional(quotation, estimate, job) -> str:
 	# Update Items copies none of these: link each new line to its quotation line and its display
 	so.reload()
 	added = sorted((row for row in so.items if row.name not in old_rows), key=lambda row: row.idx)
-	for row, source in zip(added, quotation.items, strict=False):
+	if len(added) != len(quotation.items):
+		frappe.throw(
+			_("The order did not get every line of quotation {0}. Nothing was changed.").format(
+				frappe.bold(quotation.name)
+			),
+			title=_("Lines not added"),
+		)
+	for row, source in zip(added, quotation.items, strict=True):
+		if row.item_code != source.item_code:
+			frappe.throw(
+				_("Order line {0} is {1}, but the quotation line is {2}. Nothing was changed.").format(
+					row.idx, frappe.bold(row.item_code), frappe.bold(source.item_code)
+				),
+				title=_("Lines do not match"),
+			)
 		row.db_set(
 			{
 				"price_display": source.get("price_display") or "Priced",
@@ -291,13 +306,28 @@ def _accept_additional(quotation, estimate, job) -> str:
 	so.reload()
 	# as on submit: the quotation's lines count as ordered (ordered_qty), then ERPNext marks it Ordered
 	StatusUpdater.update_prevdoc_status(so)
-	so.update_prevdoc_status()
+	# "submit", as on submit: an Opportunity of the job's own quotation stays Converted
+	so.update_prevdoc_status("submit")
 	if frappe.db.get_value("Quotation", quotation.name, "status") != "Ordered":
 		frappe.db.set_value("Quotation", quotation.name, "status", "Ordered", update_modified=False)
 
 	estimate.db_set({"status": "Accepted", "reject_reason": None}, update_modified=False)
 	update_job_money(job.name)
 	return so.name
+
+
+CLOSED_STAGES = ("Delivered", "Cancelled")
+
+
+def refuse_closed_job(job) -> None:
+	"""No additional work on a job that is delivered, cancelled or closed."""
+	if job.stage in CLOSED_STAGES or (job.status or "Open") != "Open":
+		frappe.throw(
+			_("Job {0} is {1}, so no additional work can be added to it.").format(
+				frappe.bold(job.name), frappe.bold(_(job.stage if job.stage in CLOSED_STAGES else job.status))
+			),
+			title=_("Job closed"),
+		)
 
 
 def _unchanged_row(row) -> dict:

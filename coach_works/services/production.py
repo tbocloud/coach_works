@@ -16,6 +16,7 @@ from coach_works.services.estimate import first_operation_warning, require_subco
 from coach_works.services.items import ensure_job_item
 from coach_works.services.projects import ensure_project
 from coach_works.services.selling import _build_item as build_item
+from coach_works.services.selling import refuse_closed_job
 from coach_works.services.stage import advance_stage, set_stage
 
 IN_HOUSE = "In-house"
@@ -27,8 +28,10 @@ TRANSFERRED = "Material Transferred for Manufacture"
 ADDITIONAL = "Additional"
 # stages after the work: additional work started then takes the job back to In Work
 AFTER_WORK = ("Quality Check", "Ready")
-# a Work Order in these is not being worked on any more
-WORK_ORDER_DONE = ("Completed", "Closed", "Stopped", "Cancelled")
+# a Work Order in these is not being worked on any more (Stopped is only paused: it can be restarted)
+WORK_ORDER_DONE = ("Completed", "Closed", "Cancelled")
+# a Work Order in these no longer blocks a new one for its item (as _refuse_open_work_order)
+WORK_ORDER_GONE = ("Closed", "Cancelled")
 
 
 # ---------------------------------------------------------------- plan
@@ -141,6 +144,7 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 
 	doc = _estimate_for(job_doc, estimate)
 	if doc.estimate_type == ADDITIONAL:
+		refuse_closed_job(job_doc)
 		_refuse_before_main_work(job_doc)
 	if doc.fg_item:
 		_refuse_open_work_order(doc.fg_item)
@@ -219,7 +223,14 @@ def additional_to_start(job: str) -> list[str]:
 		for row in estimates
 		if not (
 			row.fg_item
-			and frappe.db.exists("Work Order", {"production_item": row.fg_item, "docstatus": ["<", 2]})
+			and frappe.db.exists(
+				"Work Order",
+				{
+					"production_item": row.fg_item,
+					"docstatus": ["<", 2],
+					"status": ["not in", list(WORK_ORDER_GONE)],
+				},
+			)
 		)
 	]
 
@@ -247,7 +258,7 @@ def move_to_quality_check(job: str, work_order: str) -> None:
 def _refuse_open_work_order(fg: str) -> None:
 	open_order = frappe.db.get_value(
 		"Work Order",
-		{"production_item": fg, "docstatus": ["<", 2], "status": ["not in", ["Closed", "Cancelled"]]},
+		{"production_item": fg, "docstatus": ["<", 2], "status": ["not in", list(WORK_ORDER_GONE)]},
 		"name",
 		# a locking read: a second request waits for the first one's Work Order and then sees it
 		for_update=True,

@@ -6,7 +6,7 @@ Object.assign(coach_works.coach_job, {
 	PRODUCTION_METHODS: "coach_works.services.production",
 	MANAGER_ROLES: ["Coach Manager", "System Manager"],
 	// extra work found during the build can be estimated in these stages
-	ADDITIONAL_WORK_STAGES: ["Ordered", "In Work", "Quality Check"],
+	ADDITIONAL_WORK_STAGES: ["Ordered", "In Work", "Quality Check", "Ready"],
 
 	/*
 	 * The one primary button for each stage. Later tasks register their entry here:
