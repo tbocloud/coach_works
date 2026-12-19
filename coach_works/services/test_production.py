@@ -11,6 +11,7 @@ from coach_works.services.production import (
 	start_work,
 )
 from coach_works.tests.factory import (
+	enable_perpetual_inventory,
 	make_employee,
 	make_ordered_job,
 	make_stock_item,
@@ -400,6 +401,27 @@ class TestMaterialsAndFinish(ERPNextTestSuite):
 			self.start()
 			self.finish_all()
 			self.assertEqual(stock_qty(f"BW-{self.job.name}", "Finished Goods - _TC"), 1)
+
+
+class TestIssueWithPerpetualInventory(ERPNextTestSuite):
+	"""With perpetual inventory every outgoing row needs a valuation rate where it leaves from."""
+
+	def setUp(self):
+		enable_perpetual_inventory(self)
+		setup_coach_settings()
+		self.job, _estimate, _so = make_ordered_job()
+
+	def test_issue_after_an_earlier_step_leaves_its_output_out(self):
+		work_order = start_work(self.job.name, get_start_plan(self.job.name), STORE)
+		cards = cards_of(work_order)
+		log_time(cards["Fabrication"], 8)
+		finish_operation(cards["Fabrication"])
+
+		# Fabrication's output is in Electrical's WIP, never in the store: it is not issued
+		entry = frappe.get_doc("Stock Entry", issue_materials(cards["Electrical"], STORE))
+		self.assertEqual(entry.docstatus, 1)
+		self.assertEqual([row.item_code for row in entry.items], ["_Test Coach Electrical Material"])
+		self.assertEqual(entry.items[0].s_warehouse, STORE)
 
 
 def cards_of(work_order):

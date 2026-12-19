@@ -601,8 +601,6 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	operation's output is left out: it is made straight into this operation's WIP. When the store
 	is short of anything, nothing is posted and one message lists every short item.
 	"""
-	from erpnext.manufacturing.doctype.job_card.job_card import make_stock_entry
-
 	jc = frappe.get_doc("Job Card", job_card)
 	jc.check_permission("write")
 	frappe.has_permission("Stock Entry", "create", throw=True)
@@ -636,10 +634,10 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	outputs = _outputs(jc.work_order)
 	# with excess transfers allowed, ERPNext offers rows that are already issued: never issue twice
 	pending = {item.name: flt(item.required_qty) - flt(item.transferred_qty) for item in jc.items}
-	entry = make_stock_entry(jc.name)
+	entry = _transfer_entry(jc, outputs, store)
 	items = []
 	for row in entry.items:
-		if row.item_code in outputs or flt(pending.get(row.job_card_item)) <= 0:
+		if flt(pending.get(row.job_card_item)) <= 0:
 			continue
 		row.qty = min(flt(row.qty), flt(pending[row.job_card_item]))
 		if wanted is not None:
@@ -674,6 +672,66 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	entry.insert()
 	entry.submit()
 	return entry.name
+
+
+def _transfer_entry(jc, outputs: set[str], store: str):
+	"""The card's Material Transfer for Manufacture, as ERPNext's `job_card.make_stock_entry` maps
+	it, without the earlier operations' outputs and taking everything from `store`.
+
+	ERPNext prices every row while it maps the card. An earlier output is made straight into this
+	operation's WIP and is never in the store, so with perpetual inventory its row would stop the
+	mapping ("Valuation Rate ... is required"): it is left out before the rows are priced.
+	"""
+	from frappe.model.mapper import get_mapped_doc
+
+	def update_item(source, target, source_parent):
+		target.s_warehouse = store
+		target.t_warehouse = source_parent.wip_warehouse
+		target.conversion_factor = target.conversion_factor or 1
+		pending = flt(source.required_qty) - flt(source.transferred_qty)
+		target.qty = pending if pending > 0 else flt(source.required_qty)
+
+	def set_missing_values(source, target):
+		if not source.wip_warehouse:
+			frappe.throw(_("Please set the WIP Warehouse in the Job Card"))
+		target.purpose = "Material Transfer for Manufacture"
+		target.from_bom = 1
+		if source.semi_fg_bom:
+			target.bom_no = source.semi_fg_bom
+		pending_fg_qty = flt(source.get("for_quantity")) - flt(source.get("transferred_qty"))
+		target.fg_completed_qty = pending_fg_qty if pending_fg_qty > 0 else 0
+		target.set_missing_values()
+		target.set_stock_entry_type()
+		allows_alternate = frappe.db.get_value("Work Order", target.work_order, "allow_alternative_item")
+		for item in target.items:
+			item.allow_alternative_item = cint(
+				allows_alternate and frappe.get_cached_value("Item", item.item_code, "allow_alternative_item")
+			)
+
+	return get_mapped_doc(
+		"Job Card",
+		jc.name,
+		{
+			"Job Card": {
+				"doctype": "Stock Entry",
+				"field_map": {"name": "job_card", "for_quantity": "fg_completed_qty"},
+			},
+			"Job Card Item": {
+				"doctype": "Stock Entry Detail",
+				"field_map": {
+					"source_warehouse": "s_warehouse",
+					"required_qty": "qty",
+					"name": "job_card_item",
+				},
+				"postprocess": update_item,
+				"condition": lambda row: (
+					row.item_code not in outputs and flt(row.required_qty) > flt(row.transferred_qty)
+				),
+			},
+		},
+		None,
+		set_missing_values,
+	)
 
 
 def _refuse_shortage(items, store: str) -> None:
