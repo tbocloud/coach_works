@@ -224,3 +224,35 @@ def make_ordered_job(job=None, without_materials: tuple = (), **job_kwargs):
 		frappe.get_doc("Build Estimate", estimate.name),
 		sales_order,
 	)
+
+
+def make_user(email: str, roles: list[str]) -> str:
+	"""A System User with exactly `roles`, found again by email."""
+	if not frappe.db.exists("User", email):
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": email.split("@")[0],
+				"send_welcome_email": 0,
+				"user_type": "System User",
+			}
+		).insert(ignore_permissions=True)
+	user = frappe.get_doc("User", email)
+	user.set("roles", [])
+	for role in roles:
+		user.append("roles", {"role": role})
+	user.save(ignore_permissions=True)
+	return email
+
+
+def make_worker(first_name: str, roles: list[str], supervisor_may_log: int = 0) -> tuple[str, str]:
+	"""A user with `roles` and an Employee linked to it; returns (user, employee)."""
+	user = make_user(f"{first_name.lower().replace(' ', '.')}@example.com", roles)
+	employee = make_employee(first_name)
+	frappe.db.set_value(
+		"Employee",
+		employee,
+		{"user_id": user, "is_coach_worker": 1, "supervisor_may_log": supervisor_may_log},
+	)
+	return user, employee
