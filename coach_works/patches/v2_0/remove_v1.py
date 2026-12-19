@@ -26,7 +26,8 @@ def execute():
 
 def remove_reports():
 	for report in V1_REPORTS:
-		if frappe.db.exists("Report", report):
+		# v2 has its own "Jobs In Progress" (on Coach Job), synced before this patch runs: keep it
+		if frappe.db.get_value("Report", report, "ref_doctype") in V1_DOCTYPES:
 			frappe.delete_doc("Report", report, force=True, ignore_permissions=True)
 
 
