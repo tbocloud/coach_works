@@ -18,12 +18,18 @@ add_to_apps_screen = [
 	}
 ]
 
-doctype_js = {"Lead": "public/js/lead.js"}
+doctype_js = {"Lead": "public/js/lead.js", "Quotation": "public/js/quotation.js"}
 
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 
 fixtures = [{"dt": "Role", "filters": [["role", "in", ROLES]]}]
 
-# Document event handlers for standard DocTypes are added to coach_works/events.py by later tasks.
-doc_events = {}
+# Handlers live in coach_works/events.py; later tasks add more.
+doc_events = {
+	"Sales Order": {"on_submit": "coach_works.events.sales_order_on_submit"},
+	"Payment Entry": {
+		"on_submit": "coach_works.events.payment_entry_on_submit",
+		"on_cancel": "coach_works.events.payment_entry_on_cancel",
+	},
+}

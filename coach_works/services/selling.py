@@ -1,15 +1,19 @@
 """Estimate -> Quotation."""
 
 import frappe
+from erpnext.selling.doctype.quotation.quotation import make_sales_order
 from frappe import _
 from frappe.utils import add_days, flt, nowdate
 
 from coach_works.services.estimate import net_rate, require_body_work_line
 from coach_works.services.items import ensure_job_item
-from coach_works.services.stage import set_stage
+from coach_works.services.stage import advance_stage, set_stage
 from coach_works.services.taxes import fill_and_total
 
 QUOTATION_VALID_DAYS = 30
+PAYMENT_TERMS_TEMPLATE = "Coach Works 60-20-20"
+DEFAULT_DELIVERY_DAYS = 45
+SUPERSEDED_REASON = "Another revision accepted"
 
 
 def additional_suffix(estimate) -> str:
@@ -68,6 +72,7 @@ def make_quotation(estimate: str) -> str:
 			"party_name": job.customer,
 			"company": company,
 			"coach_job": job.name,
+			"build_estimate": doc.name,
 			"transaction_date": nowdate(),
 			"valid_till": add_days(nowdate(), QUOTATION_VALID_DAYS),
 			"ignore_pricing_rule": 1,
@@ -116,9 +121,108 @@ def make_quotation(estimate: str) -> str:
 
 def _move_job_to_quoted(job) -> None:
 	"""Stages only move forward: an Additional estimate quoted during the work leaves the stage alone."""
+	advance_stage(job, "Quoted")
 
-	def sequence(stage):
-		return flt(frappe.db.get_value("Work Stage", stage, "sequence")) if stage else 0
 
-	if sequence(job.stage) < sequence("Quoted"):
-		set_stage(job, "Quoted")
+def _quotation_context(quotation: str):
+	"""The submitted Quotation, its Build Estimate and its Coach Job; refuses anything else."""
+	doc = frappe.get_doc("Quotation", quotation)
+	doc.check_permission("read")
+	if doc.docstatus != 1:
+		frappe.throw(_("Submit the quotation first."), title=_("Quotation not submitted"))
+	if not doc.get("coach_job") or not doc.get("build_estimate"):
+		frappe.throw(_("This quotation was not made from a job estimate."), title=_("Not a job quotation"))
+	estimate = frappe.get_doc("Build Estimate", doc.build_estimate)
+	job = frappe.get_doc("Coach Job", doc.coach_job)
+	return doc, estimate, job
+
+
+def _existing_order(job_name: str) -> str | None:
+	"""The job's live (not cancelled) order, locking the job row so two clicks cannot both pass."""
+	order = frappe.db.get_value("Coach Job", job_name, "sales_order", for_update=True)
+	if order and frappe.db.get_value("Sales Order", order, "docstatus") == 1:
+		return order
+	return None
+
+
+@frappe.whitelist()
+def accept_quotation(quotation: str) -> str:
+	"""Turn an accepted Quotation into a submitted Sales Order with the 60-20-20 terms."""
+	frappe.has_permission("Sales Order", "create", throw=True)
+	doc, estimate, job = _quotation_context(quotation)
+	estimate.check_permission("write")
+	if estimate.estimate_type == "Additional":
+		return _accept_additional(doc, estimate, job)
+
+	order = _existing_order(job.name)
+	if order:
+		frappe.throw(
+			_("This job already has an order: {0}").format(frappe.bold(order)), title=_("Already ordered")
+		)
+	if estimate.status != "Quoted":
+		frappe.throw(
+			_("This estimate is {0}, so its quotation cannot be accepted.").format(
+				frappe.bold(_(estimate.status))
+			),
+			title=_("Cannot accept"),
+		)
+
+	so = make_sales_order(doc.name)
+	so.payment_terms_template = PAYMENT_TERMS_TEMPLATE
+	so.payment_schedule = []
+	so.delivery_date = job.promised_date or add_days(nowdate(), DEFAULT_DELIVERY_DAYS)
+	so.coach_job = job.name
+	for row in so.items:
+		row.delivery_date = so.delivery_date
+	so.insert()
+	so.submit()
+
+	estimate.db_set({"status": "Accepted", "reject_reason": None}, update_modified=False)
+	_reject_other_revisions(estimate)
+	return so.name
+
+
+def _accept_additional(quotation, estimate, job) -> str:
+	"""Additional work gets its own order and Work Order: Task 13 fills this in."""
+	raise NotImplementedError("Accepting an Additional quotation is not built yet (Task 13)")
+
+
+def _reject_other_revisions(accepted) -> None:
+	others = frappe.get_all(
+		"Build Estimate",
+		filters={
+			"coach_job": accepted.coach_job,
+			"estimate_type": accepted.estimate_type,
+			"status": "Quoted",
+			"name": ["!=", accepted.name],
+		},
+		pluck="name",
+	)
+	for name in others:
+		frappe.db.set_value(
+			"Build Estimate",
+			name,
+			{"status": "Rejected", "reject_reason": SUPERSEDED_REASON},
+			update_modified=False,
+		)
+
+
+@frappe.whitelist()
+def reject_quotation(quotation: str, reason: str) -> None:
+	"""The customer said no: the estimate is Rejected with the reason."""
+	reason = (reason or "").strip()
+	if not reason:
+		frappe.throw(_("Write why the quotation was rejected."), title=_("Reason missing"))
+	doc, estimate, _job = _quotation_context(quotation)
+	estimate.check_permission("write")
+	if estimate.status != "Quoted":
+		frappe.throw(
+			_("This estimate is {0}, so its quotation cannot be rejected.").format(
+				frappe.bold(_(estimate.status))
+			),
+			title=_("Cannot reject"),
+		)
+	estimate.db_set({"status": "Rejected", "reject_reason": reason}, update_modified=False)
+	estimate.add_comment("Info", _("Quotation {0} rejected: {1}").format(doc.name, reason))
+	if doc.status not in ("Ordered", "Lost"):
+		doc.db_set("status", "Lost", update_modified=False)

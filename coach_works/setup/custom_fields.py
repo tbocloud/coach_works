@@ -193,6 +193,19 @@ def coach_job_link(doctype: str, insert_after: str) -> dict:
 for _doctype, _insert_after in COACH_JOB_LINKS.items():
 	CUSTOM_FIELDS.setdefault(_doctype, []).insert(0, coach_job_link(_doctype, _insert_after))
 
+# accept and reject read the estimate a quotation was made from
+CUSTOM_FIELDS["Quotation"].append(
+	{
+		"fieldname": "build_estimate",
+		"label": "Build Estimate",
+		"fieldtype": "Link",
+		"options": "Build Estimate",
+		"read_only": 1,
+		"no_copy": 0,
+		"insert_after": "coach_job",
+	}
+)
+
 
 def apply():
 	create_custom_fields(CUSTOM_FIELDS, update=True)

@@ -113,7 +113,9 @@ class TestAcceptQuotation(ERPNextTestSuite):
 		self.assertEqual(so.coach_job, self.job.name)
 		self.assertEqual(so.payment_terms_template, "Coach Works 60-20-20")
 		self.assertEqual([flt(r.invoice_portion) for r in so.payment_schedule], [60, 20, 20])
-		self.assertAlmostEqual(sum(r.payment_amount for r in so.payment_schedule), so.rounded_total or so.grand_total, 2)
+		self.assertAlmostEqual(
+			sum(r.payment_amount for r in so.payment_schedule), so.rounded_total or so.grand_total, 2
+		)
 		self.assertEqual(so.items[0].item_code, f"BW-{self.job.name}")
 		self.assertEqual(so.items[0].prevdoc_docname, quotation.name)
 		self.assertEqual(frappe.db.get_value("Build Estimate", estimate.name, "status"), "Accepted")
@@ -209,7 +211,9 @@ class TestAcceptQuotation(ERPNextTestSuite):
 def make_advance(sales_order, amount):
 	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 
-	pe = get_payment_entry("Sales Order", sales_order.name, party_amount=amount, bank_account="_Test Bank - _TC")
+	pe = get_payment_entry(
+		"Sales Order", sales_order.name, party_amount=amount, bank_account="_Test Bank - _TC"
+	)
 	pe.reference_no = "ADV-1"
 	pe.reference_date = nowdate()
 	pe.insert()

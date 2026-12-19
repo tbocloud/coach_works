@@ -8,6 +8,7 @@ events (quotation, order, work, QC, delivery); a Coach Manager can also move a j
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 
 FIRST_STAGE = "Enquiry"
 MANAGER_ROLES = ("Coach Manager", "System Manager")
@@ -35,6 +36,17 @@ def set_stage(job: str | Document, stage: str) -> None:
 
 	doc.db_set({"stage": stage, "status": status}, notify=True)
 	doc.add_comment("Info", _("Stage changed to {0}").format(_(stage)))
+
+
+def advance_stage(job: str | Document, stage: str) -> None:
+	"""Like `set_stage`, but never moves a job back: later stages keep their place."""
+
+	def sequence(name):
+		return flt(frappe.db.get_value("Work Stage", name, "sequence")) if name else 0
+
+	doc = frappe.get_doc("Coach Job", job) if isinstance(job, str) else job
+	if sequence(doc.stage) < sequence(stage):
+		set_stage(doc, stage)
 
 
 @frappe.whitelist()

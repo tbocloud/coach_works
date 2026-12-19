@@ -1,5 +1,82 @@
 """Document event handlers for standard ERPNext DocTypes.
 
 Hooked from `hooks.doc_events`. The v1 handlers were removed with Coach Work Order; the v2
-handlers are added here by later tasks.
+handlers are added here as the flow is built.
 """
+
+import frappe
+from frappe.query_builder.functions import Sum
+
+from coach_works.services.projects import ensure_project
+from coach_works.services.stage import advance_stage
+
+
+def sales_order_on_submit(doc, method=None):
+	"""The first order of a job becomes the job's order, and the job gets its Project."""
+	if not doc.get("coach_job"):
+		return
+	job = frappe.get_doc("Coach Job", doc.coach_job)
+	project = ensure_project(job.name)
+	doc.db_set("project", project, update_modified=False)
+
+	values = {"project": project}
+	live_order = job.sales_order and frappe.db.get_value("Sales Order", job.sales_order, "docstatus") == 1
+	if not live_order or job.sales_order == doc.name:
+		# an order for additional work does not replace the job's own order
+		values["sales_order"] = doc.name
+	job.db_set(values, update_modified=False)
+	advance_stage(job, "Ordered")
+	update_job_money(job.name)
+
+
+def payment_entry_on_submit(doc, method=None):
+	for job in _jobs_of_payment(doc):
+		update_job_money(job)
+
+
+payment_entry_on_cancel = payment_entry_on_submit
+
+
+def _jobs_of_payment(doc) -> list[str]:
+	jobs = {doc.get("coach_job")} if doc.get("coach_job") else set()
+	for ref in doc.get("references") or []:
+		if ref.reference_doctype in ("Sales Order", "Sales Invoice"):
+			job = frappe.db.get_value(ref.reference_doctype, ref.reference_name, "coach_job")
+			if job:
+				jobs.add(job)
+	if doc.docstatus == 1 and not doc.get("coach_job") and len(jobs) == 1:
+		doc.db_set("coach_job", next(iter(jobs)), update_modified=False)
+	return sorted(jobs)
+
+
+def update_job_money(job: str) -> None:
+	"""advance_received: submitted payments against the job's order and invoices. balance_due: order total less that."""
+	order = frappe.db.get_value("Coach Job", job, "sales_order")
+	documents = [("Sales Order", order)] if order else []
+	documents += [
+		("Sales Invoice", name)
+		for name in frappe.get_all("Sales Invoice", filters={"coach_job": job, "docstatus": 1}, pluck="name")
+	]
+
+	received = 0.0
+	if documents:
+		ref = frappe.qb.DocType("Payment Entry Reference")
+		payment = frappe.qb.DocType("Payment Entry")
+		condition = None
+		for doctype, name in documents:
+			part = (ref.reference_doctype == doctype) & (ref.reference_name == name)
+			condition = part if condition is None else condition | part
+		query = (
+			frappe.qb.from_(ref)
+			.join(payment)
+			.on(payment.name == ref.parent)
+			.select(Sum(ref.allocated_amount))
+			.where((payment.docstatus == 1) & condition)
+		)
+		received = query.run()[0][0] or 0.0
+
+	values = {"advance_received": received}
+	if order:
+		total, rounded = frappe.db.get_value("Sales Order", order, ["grand_total", "rounded_total"])
+		values["balance_due"] = (rounded or total or 0) - received
+	frappe.db.set_value("Coach Job", job, values, update_modified=False)
