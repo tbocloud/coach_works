@@ -1,6 +1,8 @@
 """Defaults a fresh site needs: roles, custom fields, work stages, vehicle types, settings and QC templates.
 
-Everything here only fills what is missing, so a site's own edits are never overwritten.
+Most of it only fills what is missing. The exceptions: the built-in work stages always get the
+app's order, job status and colour back (`sync_work_stages`), and the Coach roles' permissions
+are granted again, with the rights listed in `roles.REVOKED` taken away.
 """
 
 import os

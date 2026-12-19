@@ -1,5 +1,4 @@
 import frappe
-
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.tests.factory import make_customer

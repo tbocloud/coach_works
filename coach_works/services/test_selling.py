@@ -1,6 +1,6 @@
 import frappe
-from frappe.utils import flt, nowdate
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import flt, nowdate
 
 from coach_works.services.selling import accept_quotation, make_quotation, reject_quotation
 from coach_works.tests.factory import (

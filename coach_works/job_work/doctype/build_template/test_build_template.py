@@ -1,5 +1,4 @@
 import frappe
-
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.services.estimate import require_body_work_line, require_subcontract_suppliers

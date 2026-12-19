@@ -3,11 +3,11 @@
 import frappe
 from erpnext.selling.doctype.quotation.quotation import make_sales_order
 from frappe import _
-from frappe.utils import add_days, flt, getdate, nowdate
+from frappe.utils import add_days, getdate, nowdate
 
 from coach_works.services.estimate import net_rate, require_body_work_line
 from coach_works.services.items import ensure_job_item
-from coach_works.services.stage import advance_stage, set_stage
+from coach_works.services.stage import advance_stage
 from coach_works.services.taxes import fill_and_total
 
 QUOTATION_VALID_DAYS = 30

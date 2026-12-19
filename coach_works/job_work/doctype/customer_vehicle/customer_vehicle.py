@@ -19,9 +19,7 @@ class CustomerVehicle(Document):
 			"Customer Vehicle", {"chassis_no": self.chassis_no, "name": ("!=", self.name)}
 		)
 		if other:
-			frappe.throw(
-				_("Chassis No {0} is already used by vehicle {1}").format(self.chassis_no, other)
-			)
+			frappe.throw(_("Chassis No {0} is already used by vehicle {1}").format(self.chassis_no, other))
 
 	def set_title(self):
 		self.title = self.registration_no or self.chassis_no or self.name
