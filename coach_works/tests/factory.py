@@ -340,3 +340,43 @@ def make_advance(sales_order, amount):
 	pe.insert()
 	pe.submit()
 	return pe
+
+
+def make_expense_account(name: str, company: str = COMPANY) -> str:
+	"""A leaf Expense account `<name> - <abbr>` beside the company's other expense accounts."""
+	abbr = frappe.get_cached_value("Company", company, "abbr")
+	full_name = f"{name} - {abbr}"
+	if not frappe.db.exists("Account", full_name):
+		parent = frappe.db.get_value(
+			"Account",
+			{"company": company, "root_type": "Expense", "is_group": 1},
+			"name",
+			order_by="lft desc",
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": name,
+				"company": company,
+				"parent_account": parent,
+				"account_type": "Expense Account",
+			}
+		).insert()
+	return full_name
+
+
+def make_warranty_job(original, with_estimate: bool = True):
+	"""A Warranty Service job on the original job's vehicle, with an estimate of BUILD_OPERATIONS.
+
+	The estimate stays a draft: a warranty job has no quotation. Returns the job.
+	"""
+	job = make_coach_job(
+		job_type="Warranty Service",
+		customer=original.customer,
+		customer_vehicle=original.customer_vehicle,
+		original_job=original.name,
+	)
+	if with_estimate:
+		operations, materials = make_build_rows()
+		make_estimate(job.name, operations=operations, materials=materials)
+	return job
