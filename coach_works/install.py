@@ -32,8 +32,10 @@ PAYMENT_TERMS = [
 ]
 BUILD_ITEM_GROUP = "Coach Works Build"
 QUOTATION_PRINT_FORMAT = "Unicorn Quotation"
-# bodies (including cabs) for motor vehicles
-DEFAULT_HSN_CODE = "8707"
+# bodies (including cabs) for motor vehicles, 8 digits: GST Settings may ask for at least 6
+DEFAULT_HSN_CODE = "87079000"
+# the first default, refused where GST Settings asks for 6 digits or more
+OLD_DEFAULT_HSN_CODE = "8707"
 
 VEHICLE_TYPES = [
 	"Food Truck",
@@ -155,7 +157,7 @@ def sync_settings():
 	if not settings.body_work_item_group and frappe.db.exists("Item Group", BUILD_ITEM_GROUP):
 		settings.body_work_item_group = BUILD_ITEM_GROUP
 		changed = True
-	if not settings.default_hsn_code:
+	if not settings.default_hsn_code or settings.default_hsn_code == OLD_DEFAULT_HSN_CODE:
 		# a site saved before the field existed has no value stored, so the field default never applies
 		settings.default_hsn_code = DEFAULT_HSN_CODE
 		changed = True
