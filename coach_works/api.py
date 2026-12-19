@@ -94,9 +94,9 @@ def advance_pending(open_jobs: list) -> list[dict]:
 	jobs = {job.sales_order: job for job in open_jobs if job.sales_order}
 	if not jobs or not frappe.has_permission("Sales Order", "read"):
 		return []
-	show_money = frappe.has_permission("Sales Invoice", "read") and frappe.has_permission(
-		"Payment Entry", "read"
-	)
+	show_money = False
+	if frappe.has_permission("Sales Invoice", "read") and frappe.has_permission("Payment Entry", "read"):
+		show_money = True
 	orders = frappe.get_list(
 		"Sales Order",
 		filters={"name": ("in", list(jobs)), "docstatus": 1, "status": ("not in", ("Closed", "Completed"))},

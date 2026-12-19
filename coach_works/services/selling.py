@@ -196,7 +196,7 @@ def reopen_estimates(sales_order) -> None:
 		for row in sales_order.items
 		if row.prevdoc_docname
 	}
-	for name in filter(None, estimates):
+	for name in [estimate for estimate in estimates if estimate]:
 		accepted = frappe.db.get_value(
 			"Build Estimate", name, ["coach_job", "estimate_type", "status"], as_dict=True
 		)
