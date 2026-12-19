@@ -232,6 +232,18 @@ def make_estimate(job: str, estimate_type: str = "Initial") -> str:
 	job_doc.check_permission("read")
 	frappe.has_permission("Build Estimate", "create", throw=True)
 
+	if estimate_type == "Initial":
+		# one open Initial estimate per job: a second click opens it again
+		existing = frappe.get_list(
+			"Build Estimate",
+			filters={"coach_job": job_doc.name, "estimate_type": "Initial", "status": "Draft"},
+			pluck="name",
+			order_by="creation desc",
+			limit=1,
+		)
+		if existing:
+			return existing[0]
+
 	estimate = frappe.get_doc(
 		{
 			"doctype": "Build Estimate",

@@ -127,3 +127,31 @@ class TestBuildEstimate(ERPNextTestSuite):
 		)
 		meta = frappe.get_meta("Build Estimate")
 		self.assertNotIn("Coach Supervisor", [p.role for p in meta.permissions])
+
+	def test_switched_row_rates_are_ignored(self):
+		doc = make_estimate(overhead_percent=0)
+		row = doc.operations[0]
+		row.execution = "Subcontract"
+		row.subcontract_rate = 700
+		doc.insert()
+		self.assertEqual(doc.labour_cost, 0)
+		self.assertEqual(doc.subcontract_cost, 700)
+
+		row = doc.operations[0]
+		row.execution = "In-house"
+		doc.save()
+		self.assertEqual(doc.labour_cost, 2000)
+		self.assertEqual(doc.subcontract_cost, 0)
+
+	def test_copy_prefers_initial_estimate(self):
+		job = make_coach_job().name
+		initial = make_estimate(job=job).insert()
+		initial.db_set("status", "Accepted")
+		extra = make_estimate(job=job, estimate_type="Additional", overhead_percent=0).insert()
+		extra.db_set("status", "Accepted")
+
+		target = frappe.get_doc({"doctype": "Build Estimate", "coach_job": make_coach_job().name}).insert()
+		copy_from_job(target.name, job)
+		target.reload()
+		self.assertEqual(target.quote_lines[0].rate, 59000)
+		self.assertEqual(len(target.operations), 1)

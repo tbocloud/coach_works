@@ -13,9 +13,11 @@ frappe.ui.form.on("Build Estimate", {
 		if (frm.is_new()) return;
 		frm.set_intro("");
 		coach_works.build_estimate.show_totals(frm);
-		frm.page.add_menu_item(__("Copy from previous job"), () =>
-			coach_works.build_estimate.copy_from_previous_job(frm)
-		);
+		if (frm.doc.status === "Draft") {
+			frm.page.add_menu_item(__("Copy from previous job"), () =>
+				coach_works.build_estimate.copy_from_previous_job(frm)
+			);
+		}
 		// Task 7 adds the primary "Make Quotation" button here, calling
 		// coach_works.services.selling.make_quotation
 	},

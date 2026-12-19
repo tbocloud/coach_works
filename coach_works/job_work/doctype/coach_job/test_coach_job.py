@@ -215,3 +215,13 @@ class TestMakeEstimate(ERPNextTestSuite):
 		job.reload()
 		self.assertEqual(job.stage, "In Work")
 		self.assertEqual(frappe.db.get_value("Build Estimate", name, "estimate_type"), "Additional")
+
+	def test_make_estimate_reuses_open_initial_estimate(self):
+		from coach_works.job_work.doctype.coach_job.coach_job import make_estimate
+
+		job = make_coach_job()
+		first = make_estimate(job.name)
+		self.assertEqual(make_estimate(job.name), first)
+		self.assertNotEqual(make_estimate(job.name, "Additional"), first)
+		frappe.db.set_value("Build Estimate", first, "status", "Quoted")
+		self.assertNotEqual(make_estimate(job.name), first)

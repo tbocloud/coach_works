@@ -82,7 +82,8 @@ def require_subcontract_suppliers(doc) -> None:
 def compute_row_amounts(doc) -> None:
 	"""Fill labour_cost on operations and amount on materials."""
 	for row in doc.get("operations") or []:
-		row.labour_cost = flt(row.planned_hours) * flt(row.labour_rate)
+		in_house = (row.execution or "In-house") == "In-house"
+		row.labour_cost = flt(row.planned_hours) * flt(row.labour_rate) if in_house else 0
 	for row in doc.get("materials") or []:
 		row.amount = flt(row.qty) * flt(row.rate)
 
@@ -107,7 +108,9 @@ def compute_totals(doc) -> None:
 		for r in doc.get("operations") or []
 		if (r.execution or "In-house") == "In-house"
 	)
-	doc.subcontract_cost = sum(flt(r.subcontract_rate) for r in doc.get("operations") or [])
+	doc.subcontract_cost = sum(
+		flt(r.subcontract_rate) for r in doc.get("operations") or [] if r.execution == "Subcontract"
+	)
 	doc.material_cost = sum(flt(r.qty) * flt(r.rate) for r in doc.get("materials") or [])
 	direct = flt(doc.material_cost) + flt(doc.labour_cost) + flt(doc.subcontract_cost)
 	doc.overhead_amount = direct * flt(doc.overhead_percent) / 100
@@ -143,7 +146,7 @@ def copy_from_job(estimate: str, source_job: str) -> None:
 		"Build Estimate",
 		filters={"coach_job": source_job, "status": "Accepted", "name": ("!=", doc.name)},
 		pluck="name",
-		order_by="creation desc",
+		order_by="estimate_type = 'Initial' desc, creation desc",
 		limit=1,
 	)
 	if not latest:

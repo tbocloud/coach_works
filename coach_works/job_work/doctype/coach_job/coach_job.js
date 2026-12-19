@@ -16,8 +16,14 @@ Object.assign(coach_works.coach_job, {
 	 * Each entry is { label, show(frm) (optional), action(frm) }.
 	 */
 	primary_action_for_stage: {
-		Enquiry: { label: "Make Estimate", action: (frm) => coach_works.coach_job.make_estimate(frm) },
-		Estimating: { label: "Make Estimate", action: (frm) => coach_works.coach_job.make_estimate(frm) },
+		Enquiry: {
+			label: "Make Estimate",
+			show: () => frappe.model.can_create("Build Estimate"),
+			action: (frm) => coach_works.coach_job.make_estimate(frm) },
+		Estimating: {
+			label: "Make Estimate",
+			show: () => frappe.model.can_create("Build Estimate"),
+			action: (frm) => coach_works.coach_job.make_estimate(frm) },
 	},
 
 	_stages: null,
