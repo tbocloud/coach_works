@@ -1,8 +1,15 @@
 import frappe
+from frappe.utils import flt, nowdate
 from erpnext.tests.utils import ERPNextTestSuite
 
-from coach_works.services.selling import make_quotation
-from coach_works.tests.factory import make_coach_job, make_estimate, make_stock_item, setup_coach_settings
+from coach_works.services.selling import accept_quotation, make_quotation, reject_quotation
+from coach_works.tests.factory import (
+	make_coach_job,
+	make_customer_vehicle,
+	make_estimate,
+	make_stock_item,
+	setup_coach_settings,
+)
 
 
 class TestSelling(ERPNextTestSuite):
@@ -80,3 +87,131 @@ class TestSelling(ERPNextTestSuite):
 		estimate = make_estimate(self.job.name, quote_lines=[{"description": "x", "rate": 1}])
 		with self.assertRaises(frappe.ValidationError):
 			make_quotation(estimate.name)
+
+
+def submitted_quotation(job, **estimate_kwargs):
+	"""Estimate -> submitted Quotation. Returns (estimate, quotation)."""
+	estimate = make_estimate(job.name, **estimate_kwargs)
+	quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
+	quotation.submit()
+	return estimate, quotation
+
+
+class TestAcceptQuotation(ERPNextTestSuite):
+	def setUp(self):
+		setup_coach_settings()
+		self.job = make_coach_job()
+
+	def test_quotation_remembers_its_estimate(self):
+		estimate, quotation = submitted_quotation(self.job)
+		self.assertEqual(quotation.build_estimate, estimate.name)
+
+	def test_accept_creates_submitted_so_with_terms(self):
+		estimate, quotation = submitted_quotation(self.job)
+		so = frappe.get_doc("Sales Order", accept_quotation(quotation.name))
+		self.assertEqual(so.docstatus, 1)
+		self.assertEqual(so.coach_job, self.job.name)
+		self.assertEqual(so.payment_terms_template, "Coach Works 60-20-20")
+		self.assertEqual([flt(r.invoice_portion) for r in so.payment_schedule], [60, 20, 20])
+		self.assertAlmostEqual(sum(r.payment_amount for r in so.payment_schedule), so.rounded_total or so.grand_total, 2)
+		self.assertEqual(so.items[0].item_code, f"BW-{self.job.name}")
+		self.assertEqual(so.items[0].prevdoc_docname, quotation.name)
+		self.assertEqual(frappe.db.get_value("Build Estimate", estimate.name, "status"), "Accepted")
+
+		job = frappe.get_doc("Coach Job", self.job.name)
+		self.assertEqual(job.sales_order, so.name)
+		self.assertEqual(job.stage, "Ordered")
+		self.assertTrue(job.project)
+		self.assertEqual(so.project, job.project)
+		self.assertEqual(frappe.db.get_value("Project", job.project, "coach_job"), self.job.name)
+
+	def test_accept_rejects_other_quoted_revisions(self):
+		first, _first_quotation = submitted_quotation(self.job)
+		second, second_quotation = submitted_quotation(self.job)
+		accept_quotation(second_quotation.name)
+		self.assertEqual(frappe.db.get_value("Build Estimate", second.name, "status"), "Accepted")
+		self.assertEqual(frappe.db.get_value("Build Estimate", first.name, "status"), "Rejected")
+		self.assertEqual(
+			frappe.db.get_value("Build Estimate", first.name, "reject_reason"), "Another revision accepted"
+		)
+
+	def test_accept_twice_is_refused(self):
+		_estimate, quotation = submitted_quotation(self.job)
+		so = accept_quotation(quotation.name)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			accept_quotation(quotation.name)
+		self.assertIn(so, str(caught.exception))
+		self.assertEqual(frappe.db.count("Sales Order", {"coach_job": self.job.name, "docstatus": 1}), 1)
+
+	def test_accept_a_second_revision_is_refused(self):
+		_first, first_quotation = submitted_quotation(self.job)
+		accept_quotation(first_quotation.name)
+		_second, second_quotation = submitted_quotation(self.job)
+		with self.assertRaises(frappe.ValidationError):
+			accept_quotation(second_quotation.name)
+
+	def test_accept_needs_a_submitted_quotation(self):
+		estimate = make_estimate(self.job.name)
+		draft = make_quotation(estimate.name)
+		with self.assertRaises(frappe.ValidationError):
+			accept_quotation(draft)
+
+	def test_reject_records_reason(self):
+		estimate, quotation = submitted_quotation(self.job)
+		reject_quotation(quotation.name, "Too expensive")
+		estimate.reload()
+		self.assertEqual(estimate.status, "Rejected")
+		self.assertEqual(estimate.reject_reason, "Too expensive")
+		with self.assertRaises(frappe.ValidationError):
+			accept_quotation(quotation.name)
+
+	def test_reject_needs_a_reason(self):
+		_estimate, quotation = submitted_quotation(self.job)
+		with self.assertRaises(frappe.ValidationError):
+			reject_quotation(quotation.name, "  ")
+
+	def test_project_reused_for_same_vehicle(self):
+		vehicle = make_customer_vehicle(self.job.customer)
+		first = make_coach_job(customer=self.job.customer, customer_vehicle=vehicle)
+		second = make_coach_job(customer=self.job.customer, customer_vehicle=vehicle)
+		for job in (first, second):
+			_estimate, quotation = submitted_quotation(job)
+			accept_quotation(quotation.name)
+		first_project = frappe.db.get_value("Coach Job", first.name, "project")
+		self.assertTrue(first_project)
+		self.assertEqual(frappe.db.get_value("Coach Job", second.name, "project"), first_project)
+
+	def test_other_vehicles_get_their_own_project(self):
+		other = make_coach_job()
+		projects = []
+		for job in (self.job, other):
+			_estimate, quotation = submitted_quotation(job)
+			accept_quotation(quotation.name)
+			projects.append(frappe.db.get_value("Coach Job", job.name, "project"))
+		self.assertNotEqual(projects[0], projects[1])
+
+	def test_advance_updates_job(self):
+		_estimate, quotation = submitted_quotation(self.job)
+		so = frappe.get_doc("Sales Order", accept_quotation(quotation.name))
+		total = so.rounded_total or so.grand_total
+		pe = make_advance(so, 0.6 * total)
+		job = frappe.get_doc("Coach Job", self.job.name)
+		self.assertAlmostEqual(job.advance_received, 0.6 * total, 2)
+		self.assertAlmostEqual(job.balance_due, 0.4 * total, 2)
+		self.assertEqual(frappe.db.get_value("Payment Entry", pe.name, "coach_job"), self.job.name)
+
+		pe.cancel()
+		job.reload()
+		self.assertEqual(job.advance_received, 0)
+		self.assertAlmostEqual(job.balance_due, total, 2)
+
+
+def make_advance(sales_order, amount):
+	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+	pe = get_payment_entry("Sales Order", sales_order.name, party_amount=amount, bank_account="_Test Bank - _TC")
+	pe.reference_no = "ADV-1"
+	pe.reference_date = nowdate()
+	pe.insert()
+	pe.submit()
+	return pe
