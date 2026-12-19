@@ -271,3 +271,24 @@ def make_worker(first_name: str, roles: list[str], supervisor_may_log: int = 0) 
 		{"user_id": user, "is_coach_worker": 1, "supervisor_may_log": supervisor_may_log},
 	)
 	return user, employee
+
+
+def make_additional_quotation(job, quote_lines: list | None = None):
+	"""An Additional estimate (Fabrication and Electrical with their materials), quoted and submitted.
+
+	Returns (estimate, quotation), both as documents.
+	"""
+	from coach_works.services.selling import make_quotation
+
+	job_name = job if isinstance(job, str) else job.name
+	operations, materials = make_build_rows()
+	estimate = make_estimate(
+		job_name,
+		quote_lines=quote_lines,
+		estimate_type="Additional",
+		operations=operations[:2],
+		materials=materials[:2],
+	)
+	quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
+	quotation.submit()
+	return frappe.get_doc("Build Estimate", estimate.name), quotation
