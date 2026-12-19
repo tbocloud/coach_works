@@ -18,14 +18,26 @@ frappe.ui.form.on("Build Estimate", {
 				coach_works.build_estimate.copy_from_previous_job(frm)
 			);
 		}
-		// Task 7 adds the primary "Make Quotation" button here, calling
-		// coach_works.services.selling.make_quotation
+		if (["Draft", "Quoted"].includes(frm.doc.status) && frappe.model.can_create("Quotation")) {
+			frm.add_custom_button(__("Make Quotation"), () => coach_works.build_estimate.make_quotation(frm));
+			frm.change_custom_button_type(__("Make Quotation"), null, "primary");
+		}
 	},
 });
 
 frappe.provide("coach_works.build_estimate");
 
 Object.assign(coach_works.build_estimate, {
+	async make_quotation(frm) {
+		if (frm.is_dirty()) await frm.save();
+		const { message } = await frappe.call({
+			method: "coach_works.services.selling.make_quotation",
+			args: { estimate: frm.doc.name },
+			freeze: true,
+		});
+		if (message) frappe.set_route("Form", "Quotation", message);
+	},
+
 	show_totals(frm) {
 		const d = frm.doc;
 		if (!frappe.perm.has_perm("Build Estimate", 1, "read")) return;

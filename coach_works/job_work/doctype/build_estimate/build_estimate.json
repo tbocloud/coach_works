@@ -11,6 +11,7 @@
   "column_break_1",
   "status",
   "reject_reason",
+  "fg_item",
   "section_operations",
   "operations",
   "section_materials",
@@ -76,6 +77,15 @@
    "label": "Reject Reason",
    "depends_on": "eval:doc.status=='Rejected'",
    "read_only": 1
+  },
+  {
+   "fieldname": "fg_item",
+   "fieldtype": "Link",
+   "label": "Build Item",
+   "options": "Item",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Item used for the body-work line on the quotation. Filled in when the quotation is made."
   },
   {
    "fieldname": "section_operations",

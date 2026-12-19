@@ -31,6 +31,7 @@ PAYMENT_TERMS = [
 	("Coach Works Delivery", 20, 60),
 ]
 BUILD_ITEM_GROUP = "Coach Works Build"
+QUOTATION_PRINT_FORMAT = "Unicorn Quotation"
 
 VEHICLE_TYPES = [
 	"Food Truck",
@@ -149,6 +150,9 @@ def sync_settings():
 		changed = bool(settings.company)
 	if not settings.body_work_item_group and frappe.db.exists("Item Group", BUILD_ITEM_GROUP):
 		settings.body_work_item_group = BUILD_ITEM_GROUP
+		changed = True
+	if not settings.quotation_print_format and frappe.db.exists("Print Format", QUOTATION_PRINT_FORMAT):
+		settings.quotation_print_format = QUOTATION_PRINT_FORMAT
 		changed = True
 	if changed:
 		settings.flags.ignore_permissions = True
