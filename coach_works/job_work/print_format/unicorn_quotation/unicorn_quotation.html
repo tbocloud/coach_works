@@ -49,7 +49,6 @@
 			</tr>
 		</thead>
 		<tbody>
-		{%- set ns = namespace(total=0) -%}
 		{%- for row in doc.items -%}
 			{%- set display = row.get("price_display") or "Priced" -%}
 			<tr>
@@ -67,7 +66,6 @@
 					{#- the quotation stores the GST-free rate; the customer sees the amount with GST (rate x 1.18 x qty) -#}
 					{%- set gross_rate = (row.rate * gst_rate) | round(2) -%}
 					{%- set gross_amount = (row.rate * gst_rate * row.qty) | round(2) -%}
-					{%- set ns.total = ns.total + gross_amount -%}
 					<td class="num">{{ frappe.utils.fmt_money(gross_rate, currency=doc.currency) }}</td>
 					<td class="num">{{ frappe.utils.fmt_money(gross_amount, currency=doc.currency) }}</td>
 				{%- endif -%}
@@ -76,13 +74,23 @@
 		</tbody>
 		<tfoot>
 			<tr>
-				<td colspan="4" class="num"><b>{{ _("Total (inclusive of GST)") }}</b></td>
-				<td class="num"><b>{{ frappe.utils.fmt_money(ns.total, currency=doc.currency) }}</b></td>
+				<td colspan="4" class="num">{{ _("Net Total") }}</td>
+				<td class="num">{{ doc.get_formatted("net_total") }}</td>
+			</tr>
+			{%- for tax in doc.taxes -%}
+			<tr>
+				<td colspan="4" class="num">{{ tax.description }}</td>
+				<td class="num">{{ tax.get_formatted("tax_amount") }}</td>
+			</tr>
+			{%- endfor -%}
+			<tr>
+				<td colspan="4" class="num"><b>{{ _("Grand Total") }}</b></td>
+				<td class="num"><b>{{ doc.get_formatted("rounded_total" if doc.rounded_total else "grand_total") }}</b></td>
 			</tr>
 		</tfoot>
 	</table>
 	<div class="muted" style="margin-top:4px">
-		{{ _("Amounts shown include GST at 18%.") }}
+		{{ _("Rate and amount per item include GST at 18%.") }}
 		{{ _("Items marked To be supplied or Actual are not part of the total.") }}
 	</div>
 

@@ -58,11 +58,22 @@ class TestSelling(ERPNextTestSuite):
 		quotation = frappe.get_doc("Quotation", make_quotation(additional.name))
 		self.assertEqual(quotation.items[0].item_code, f"BW-{self.job.name}-A1")
 		self.assertTrue(frappe.db.exists("Item", f"BW-{self.job.name}-A1"))
+		self.assertTrue(
+			frappe.db.get_value("Item", f"BW-{self.job.name}-A1", "item_name").endswith("Additional 1")
+		)
 		# the initial item stays the job's build item
 		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "fg_item"), f"BW-{self.job.name}")
 		# the job is not moved back to Quoted by additional work
 		second_additional = make_estimate(self.job.name, estimate_type="Additional")
 		quotation = frappe.get_doc("Quotation", make_quotation(second_additional.name))
+		self.assertEqual(quotation.items[0].item_code, f"BW-{self.job.name}-A2")
+
+	def test_a_deleted_additional_estimate_never_reuses_its_item(self):
+		first = make_estimate(self.job.name, estimate_type="Additional")
+		make_quotation(first.name)
+		frappe.delete_doc("Build Estimate", first.name, force=True)
+		second = make_estimate(self.job.name, estimate_type="Additional")
+		quotation = frappe.get_doc("Quotation", make_quotation(second.name))
 		self.assertEqual(quotation.items[0].item_code, f"BW-{self.job.name}-A2")
 
 	def test_no_body_work_line_is_refused(self):

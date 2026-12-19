@@ -13,20 +13,21 @@ QUOTATION_VALID_DAYS = 30
 
 
 def additional_suffix(estimate) -> str:
-	"""`-A<n>` for the nth Additional estimate of a job, "" for an Initial one."""
+	"""`-A<n>` for an Additional estimate, "" for an Initial one.
+
+	n follows the highest existing `BW-<job>-A<n>` item, so an estimate that was deleted or is
+	hidden from the user can never make two estimates share an item.
+	"""
 	if estimate.estimate_type != "Additional":
 		return ""
-	earlier = frappe.get_list(
-		"Build Estimate",
-		filters={
-			"coach_job": estimate.coach_job,
-			"estimate_type": "Additional",
-			"creation": ("<", estimate.creation),
-			"name": ("!=", estimate.name),
-		},
-		pluck="name",
-	)
-	return f"-A{len(earlier) + 1}"
+	prefix = f"BW-{estimate.coach_job}-A"
+	codes = frappe.db.sql_list("select name from `tabItem` where name like %s", (prefix + "%",))
+	highest = 0
+	for code in codes:
+		tail = code[len(prefix) :]
+		if code.startswith(prefix) and tail.isdigit():
+			highest = max(highest, int(tail))
+	return f"-A{highest + 1}"
 
 
 def _build_item(estimate, job) -> str:

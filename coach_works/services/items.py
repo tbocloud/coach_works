@@ -16,6 +16,8 @@ def ensure_job_item(job: str, suffix: str = "", item_name: str | None = None) ->
 			_("Set Item Group For Builds in Coach Works Settings first"), title=_("Settings missing")
 		)
 
+	if suffix.startswith("-A") and suffix[2:].isdigit():
+		item_name = f"{item_name or job} \u2013 Additional {suffix[2:]}"
 	name = (item_name or code)[:140]
 	frappe.get_doc(
 		{
