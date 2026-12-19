@@ -22,6 +22,9 @@ def execute():
 	remove_custom_fields()
 	move_roles()
 	migrate_stages()
+	# the dashboard Page kept v1's "modified" date on some sites, so migrate may skip its JSON:
+	# load it again so its roles are the Coach roles
+	frappe.reload_doc("job_work", "page", "coach_works_dashboard", force=True)
 
 
 def remove_reports():
@@ -55,7 +58,7 @@ def move_roles():
 	for old, new in V1_ROLES.items():
 		if not frappe.db.exists("Role", old):
 			continue
-		# only users and role profiles: the Page's own role rows are written from its JSON
+		# users and role profiles keep their access under the new role
 		for parenttype in ("User", "Role Profile"):
 			for parent in frappe.get_all(
 				"Has Role", filters={"role": old, "parenttype": parenttype}, pluck="parent"
@@ -72,8 +75,22 @@ def move_roles():
 					}
 				).insert(ignore_permissions=True)
 			frappe.db.delete("Has Role", {"role": old, "parenttype": parenttype})
+		move_page_roles(old, new)
 		frappe.db.delete("Custom DocPerm", {"role": old})
 		frappe.delete_doc("Role", old, force=True, ignore_permissions=True)
+
+
+def move_page_roles(old, new):
+	"""A page's row (or its Custom Role's row) for the old role moves to the new role, or goes if it has both."""
+	for row in frappe.get_all(
+		"Has Role",
+		filters={"role": old, "parenttype": ["in", ("Page", "Custom Role")]},
+		fields=["name", "parent", "parenttype"],
+	):
+		if frappe.db.exists("Has Role", {"parent": row.parent, "parenttype": row.parenttype, "role": new}):
+			frappe.db.delete("Has Role", {"name": row.name})
+		else:
+			frappe.db.set_value("Has Role", row.name, "role", new, update_modified=False)
 
 
 # v1 stage -> v2 stage

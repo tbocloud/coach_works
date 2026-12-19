@@ -1,11 +1,11 @@
 import frappe
+from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.install import STAGES
+from coach_works.patches.v2_0.remove_v1 import migrate_stages, move_roles
 from coach_works.setup.custom_fields import CUSTOM_FIELDS
-from coach_works.patches.v2_0.remove_v1 import migrate_stages
 from coach_works.setup.roles import ROLES, sync_permissions
 from coach_works.tests.factory import setup_coach_settings
-from erpnext.tests.utils import ERPNextTestSuite
 
 STAGE_NAMES = [
 	"Enquiry",
@@ -88,3 +88,27 @@ class TestSetup(ERPNextTestSuite):
 					),
 					f"{role} level {level}",
 				)
+
+	def test_old_roles_on_the_dashboard_page_move_to_coach_roles(self):
+		page = "coach-works-dashboard"
+		frappe.db.delete("Has Role", {"parent": page, "parenttype": "Page", "role": "Coach Office"})
+		for role in ("Job Work Manager", "Job Work User"):
+			if not frappe.db.exists("Role", role):
+				frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
+			frappe.get_doc(
+				{
+					"doctype": "Has Role",
+					"parent": page,
+					"parenttype": "Page",
+					"parentfield": "roles",
+					"role": role,
+				}
+			).insert()
+
+		move_roles()
+
+		roles = frappe.get_all("Has Role", filters={"parent": page, "parenttype": "Page"}, pluck="role")
+		self.assertNotIn("Job Work Manager", roles)
+		self.assertNotIn("Job Work User", roles)
+		self.assertIn("Coach Office", roles)
+		self.assertEqual(roles.count("Coach Manager"), 1)
