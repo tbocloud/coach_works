@@ -156,3 +156,68 @@ def make_estimate(job: str, quote_lines: list | None = None, **kwargs):
 	values = {"doctype": "Build Estimate", "coach_job": job, "quote_lines": quote_lines}
 	values.update(kwargs)
 	return frappe.get_doc(values).insert()
+
+
+def make_warehouse(name: str, company: str = COMPANY) -> str:
+	"""A stock (non-group) warehouse `<name> - <abbr>` under All Warehouses, made if missing."""
+	abbr = frappe.get_cached_value("Company", company, "abbr")
+	full_name = f"{name} - {abbr}"
+	if not frappe.db.exists("Warehouse", full_name):
+		frappe.get_doc(
+			{
+				"doctype": "Warehouse",
+				"warehouse_name": name,
+				"company": company,
+				"parent_warehouse": f"All Warehouses - {abbr}",
+			}
+		).insert()
+	return full_name
+
+
+# Fabrication and Paint share WS-A (the standard WIP); Electrical works in WS-B with its own WIP
+BUILD_OPERATIONS = (
+	("Fabrication", "_Test Coach WS-A"),
+	("Electrical", "_Test Coach WS-B"),
+	("Paint", "_Test Coach WS-A"),
+)
+
+
+def make_build_rows(material_qty: float = 2, stock_qty: float = 10) -> tuple[list, list]:
+	"""Estimate operation and material rows for BUILD_OPERATIONS, with every material in Stores - _TC."""
+	make_workstation("_Test Coach WS-A", "Work In Progress - _TC")
+	make_workstation("_Test Coach WS-B", make_warehouse("_Test Coach WIP B"))
+	operations, materials = [], []
+	for operation, workstation in BUILD_OPERATIONS:
+		make_operation(operation, workstation)
+		item = make_stock_item(f"_Test Coach {operation} Material", rate=100, qty=stock_qty)
+		operations.append(
+			{
+				"operation": operation,
+				"workstation": workstation,
+				"planned_hours": 2,
+				"labour_rate": 100,
+				"execution": "In-house",
+			}
+		)
+		materials.append({"operation": operation, "item_code": item, "qty": material_qty, "rate": 100})
+	return operations, materials
+
+
+def make_ordered_job(job=None, **job_kwargs):
+	"""The full chain to an order: job, estimate with BUILD_OPERATIONS, submitted Quotation, accepted.
+
+	Returns (job, estimate, sales_order name), all reloaded.
+	"""
+	from coach_works.services.selling import accept_quotation, make_quotation
+
+	job = job or make_coach_job(**job_kwargs)
+	operations, materials = make_build_rows()
+	estimate = make_estimate(job.name, operations=operations, materials=materials)
+	quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
+	quotation.submit()
+	sales_order = accept_quotation(quotation.name)
+	return (
+		frappe.get_doc("Coach Job", job.name),
+		frappe.get_doc("Build Estimate", estimate.name),
+		sales_order,
+	)
