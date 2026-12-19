@@ -32,7 +32,7 @@ Frappe 16 app for Unicorn Coach Works (India), v2: estimate → quotation → sa
   - A Coach Manager corrects a stage with `change_stage`.
 - Items:
   - `BW-<job>` is the build, `BW-<job>-OP<n>` the output of each step, and `BW-<job>-A<n>` additional work.
-  - They live in item group "Coach Works Build" and are disabled when the job closes.
+  - They live in item group "Coach Works Build". Only closing a warranty job disables them (`warranty.close_warranty_job`); a normal delivered job keeps them enabled.
   - Subcontract service items are named `Subcontract - <Operation>`.
 - Manufacturing:
   - One Work Order per build, with Track Semi Finished Goods.
@@ -55,7 +55,7 @@ Frappe 16 app for Unicorn Coach Works (India), v2: estimate → quotation → sa
 - Reads shown to users use `frappe.get_list`. `get_all` is used only after an explicit permission check, or for internal gates.
 
 ## Key rulings (from the v2 build ledger)
-- R1/R7/R8/R18: CI runs on every branch push. Tests run on GitHub Actions only (there is no local v16 site). Pushes need the user's OK, and commits carry no AI or co-author trailers.
+- R1/R7/R8/R18: CI runs on every branch push. Tests run on GitHub Actions only (there is no local v16 site). Pushes need the user's OK, and commits use plain commit messages.
 - R2: the `coach_job` link fields were added together with the Coach Job DocType.
 - R3: v1 `fill_and_total` was ported to `services/taxes.py`.
 - R4: v1 code was stripped as the v1 doctypes were removed. The stubs (dashboard, demo) were refilled later.
@@ -84,6 +84,8 @@ Frappe 16 app for Unicorn Coach Works (India), v2: estimate → quotation → sa
 
 ## Demo data
 - `coach_works.demo.load_demo_data` is for System Managers only.
+  - Run it with `bench --site <site> execute coach_works.demo.load_demo_data`: over the web it may time out.
+  - If a run stops half way, delete the half-built demo job and run it again.
   - It runs on the Coach Works Settings company, else the default company.
   - A user other than Administrator needs create rights on every document it makes. It refuses up front otherwise.
 - It makes what is missing:
@@ -93,4 +95,5 @@ Frappe 16 app for Unicorn Coach Works (India), v2: estimate → quotation → sa
   - one job per stage, driven through the real services
 - A job is found again by customer name plus job type, so a re-run adds nothing.
 - The warranty job is skipped, with a note, when perpetual inventory is off.
+- A warranty job needs, on the company: `enable_perpetual_inventory`, `default_inventory_account`, `stock_adjustment_account` and `default_operating_cost_account`; and in Coach Works Settings: `warranty_expense_account`.
 - Customers end in "(Demo)" and vehicle numbers look like `KL-07-DEMO-1002`.

@@ -10,14 +10,14 @@ Each job has one big blue button for its next step. The coloured line at the top
 |---|---|---|---|
 | Lead | Lead | **Start Job** | Makes the customer, the vehicle and a new job (stage *Enquiry*). |
 | Estimate | Job | **Make Estimate** | Opens the estimate with the build template filled in (stage *Estimating*). |
-| Quotation | Estimate | **Make Quotation** | Makes the quotation from the estimate's price lines. Check it and submit it (stage *Quoted*). |
+| Quotation | Estimate | **Make Quotation** | Makes the quotation from the estimate's price lines. Check it and submit it (stage *Quoted*). On the job, **Open Quotation** opens it again. |
 | Order | Quotation | **Accept** | The customer said yes: makes the order with the 60-20-20 payment terms (stage *Ordered*). |
 | | Quotation | **Reject** | The customer said no: write the reason. |
-| Start Work | Job | **Start Work** | Check where each job is done, then press Start. The first job's materials leave the store (stage *In Work*). |
-| Issue Materials | Job or Job Card | **Issue Materials** | Moves a job's materials from the store to where the work is done. |
+| Start Work | Job | **Start Work** | Check where each work step is done, then press Start. The first work step's materials leave the store (stage *In Work*). |
+| Issue Materials | Job or Job Card | **Issue Materials** | Moves a work step's materials from the store to where the work is done. |
 | | Job Card | **Return Materials** | Sends unused material back to the store. |
-| | Job Card | **Change Place** | Moves the job to another shed before its materials are issued. |
-| Finish | Job Card | **Finish** | The job is done. After the last one the vehicle goes to *Quality Check*. |
+| | Job Card | **Change Place** | Moves the work step to another shed before its materials are issued. |
+| Finish | Job Card | **Finish** | The work step is done. After the last one the vehicle goes to *Quality Check*. |
 | QC | Job | **Quality Check** | Opens the checklist. Mark each point OK or NOT OK, choose PASS, FAIL or REWORK REQUIRED, and submit. PASS makes the job *Ready*. |
 | Deliver | Job | **Deliver** | Hands the vehicle over and makes the delivery note (stage *Delivered*). Only after a QC PASS. |
 | Invoice | Job | **Make Invoice** | Makes the bill as a draft, with the advances taken off. Check it and submit it. |
@@ -25,6 +25,10 @@ Each job has one big blue button for its next step. The coloured line at the top
 **Additional Work**: on a job that is ordered, in work, in Quality Check or Ready, press **Additional Work**. Make its quotation and **Accept** it as above, then press **Start Additional Work** on the job.
 
 **Warranty**: on a delivered job, open **Job → Warranty Job**. It runs like any job but has no quotation or bill. When it is *Ready*, **Deliver** closes it and writes the cost off.
+
+**Paid Rework**: on a delivered job, open **Job → Paid Rework Job** for new work the customer pays for. It runs like a new job, with its own estimate, quotation and bill.
+
+**Registration**: on a Customer Vehicle, **Update Registration** records the new registration status, number and date. Each change is kept in the vehicle's registration log.
 
 **Subcontracted work**: on its Job Card, **Send Materials** sends the materials to the subcontractor, and **Received from Subcontractor** brings the finished work back.
 

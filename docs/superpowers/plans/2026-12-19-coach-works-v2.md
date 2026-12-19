@@ -1,7 +1,5 @@
 # Coach Works v2 (desk) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Replace v1 (Coach Work Order) with the estimate → quotation → sales order → manufacturing → QC → delivery → profitability flow, built on standard ERPNext 16 documents with five custom DocTypes.
 
 **Architecture:**
