@@ -152,3 +152,37 @@ def _skip_transfer_of_previous_output(doc):
 	if all(row.item_code in outputs for row in doc.get("items") or []):
 		doc.skip_material_transfer = 1
 		doc.backflush_from_wip_warehouse = 1
+
+
+def job_card_onload(doc, method=None):
+	"""What the Job Card buttons need: materials still to issue, and materials in the WIP."""
+	if not doc.get("coach_job") or doc.docstatus != 0:
+		return
+	from coach_works.services.production import issue_rows, wip_rows
+
+	in_wip = [{k: v for k, v in row.items() if k != "job_card_items"} for row in wip_rows(doc)]
+	doc.set_onload("coach_works", {"issue_rows": issue_rows(doc), "wip_rows": in_wip})
+
+
+def stock_entry_before_validate(doc, method=None):
+	"""A job's stock entries carry the job; its Manufacture entries use the right materials."""
+	if not doc.get("job_card"):
+		return
+	if not doc.get("coach_job"):
+		doc.coach_job = frappe.db.get_value("Job Card", doc.job_card, "coach_job")
+	if doc.coach_job and doc.purpose == "Manufacture":
+		from coach_works.services.production import complete_manufacture_rows
+
+		complete_manufacture_rows(doc)
+
+
+def stock_entry_after_post(doc, method=None):
+	"""After an issue or return posts or is cancelled, the card's quantities are net of returns."""
+	if (
+		doc.get("job_card")
+		and doc.get("coach_job")
+		and doc.purpose in ("Material Transfer", "Material Transfer for Manufacture")
+	):
+		from coach_works.services.production import sync_card_transfers
+
+		sync_card_transfers(doc.job_card)

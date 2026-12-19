@@ -32,6 +32,11 @@ Object.assign(coach_works.coach_job, {
 			show: () => frappe.model.can_create("Work Order"),
 			action: (frm) => coach_works.coach_job.start_work(frm),
 		},
+		"In Work": {
+			label: "Issue Materials",
+			show: () => frappe.model.can_create("Stock Entry"),
+			action: (frm) => coach_works.coach_job.issue_materials(frm),
+		},
 	},
 
 	_stages: null,
@@ -205,6 +210,111 @@ Object.assign(coach_works.coach_job, {
 				});
 				dialog.hide();
 				frappe.show_alert({ message: __("Work started"), indicator: "green" });
+				frm.reload_doc();
+			},
+		});
+		dialog.show();
+	},
+
+	async issue_materials(frm) {
+		const [plan, stores] = await Promise.all([
+			frappe.call({
+				method: `${this.PRODUCTION_METHODS}.get_issue_plan`,
+				args: { job: frm.doc.name },
+				freeze: true,
+			}),
+			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
+		]).then((replies) => replies.map((r) => r.message));
+
+		if (!plan.length) {
+			frappe.msgprint({
+				title: __("Issue Materials"),
+				message: __("All materials are issued."),
+				indicator: "green",
+			});
+			return;
+		}
+
+		const label = (card) => __("{0} (to {1})", [card.operation, card.wip_warehouse]);
+		const by_label = Object.fromEntries(plan.map((card) => [label(card), card]));
+		const rows_of = (card) => card.rows.map((row) => ({ ...row }));
+
+		const dialog = new frappe.ui.Dialog({
+			title: __("Issue Materials"),
+			fields: [
+				{
+					fieldtype: "Select",
+					fieldname: "job",
+					label: __("Job"),
+					options: Object.keys(by_label),
+					default: label(plan[0]),
+					reqd: 1,
+					onchange() {
+						const card = by_label[dialog.get_value("job")];
+						if (!card) return;
+						dialog.fields_dict.rows.df.data = rows_of(card);
+						dialog.fields_dict.rows.grid.refresh();
+					},
+				},
+				{
+					fieldtype: "Select",
+					fieldname: "store",
+					label: __("Take Materials From"),
+					options: stores.stores,
+					default: stores.default,
+					reqd: 1,
+				},
+				{
+					fieldtype: "Table",
+					fieldname: "rows",
+					label: __("Materials"),
+					cannot_add_rows: true,
+					in_place_edit: true,
+					data: rows_of(plan[0]),
+					fields: [
+						{ fieldtype: "Data", fieldname: "item_code", hidden: 1 },
+						{
+							fieldtype: "Data",
+							fieldname: "item_name",
+							label: __("Material"),
+							read_only: 1,
+							in_list_view: 1,
+							columns: 6,
+						},
+						{
+							fieldtype: "Float",
+							fieldname: "qty",
+							label: __("Qty"),
+							in_list_view: 1,
+							columns: 2,
+						},
+						{
+							fieldtype: "Data",
+							fieldname: "uom",
+							label: __("Unit"),
+							read_only: 1,
+							in_list_view: 1,
+							columns: 2,
+						},
+					],
+				},
+			],
+			primary_action_label: __("Issue"),
+			primary_action: async (values) => {
+				const card = by_label[values.job];
+				const rows = (values.rows || [])
+					.filter((row) => flt(row.qty) > 0)
+					.map((row) => ({ item_code: row.item_code, qty: row.qty }));
+				await frappe.call({
+					method: `${this.PRODUCTION_METHODS}.issue_materials`,
+					args: { job_card: card.job_card, store: values.store, rows },
+					freeze: true,
+				});
+				dialog.hide();
+				frappe.show_alert({
+					message: __("Materials issued for {0}", [card.operation]),
+					indicator: "green",
+				});
 				frm.reload_doc();
 			},
 		});

@@ -18,7 +18,11 @@ add_to_apps_screen = [
 	}
 ]
 
-doctype_js = {"Lead": "public/js/lead.js", "Quotation": "public/js/quotation.js"}
+doctype_js = {
+	"Lead": "public/js/lead.js",
+	"Quotation": "public/js/quotation.js",
+	"Job Card": "public/js/job_card.js",
+}
 
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
@@ -32,7 +36,15 @@ doc_events = {
 		"on_cancel": "coach_works.events.sales_order_on_cancel",
 	},
 	"Sales Invoice": {"before_validate": "coach_works.events.sales_invoice_before_validate"},
-	"Job Card": {"before_insert": "coach_works.events.job_card_before_insert"},
+	"Job Card": {
+		"before_insert": "coach_works.events.job_card_before_insert",
+		"onload": "coach_works.events.job_card_onload",
+	},
+	"Stock Entry": {
+		"before_validate": "coach_works.events.stock_entry_before_validate",
+		"on_submit": "coach_works.events.stock_entry_after_post",
+		"on_cancel": "coach_works.events.stock_entry_after_post",
+	},
 	"Payment Entry": {
 		"on_submit": "coach_works.events.payment_entry_on_submit",
 		"on_cancel": "coach_works.events.payment_entry_on_cancel",

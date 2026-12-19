@@ -6,9 +6,12 @@ from a small submitted BOM (its materials plus the previous step's output); the 
 the job's finished good from materials listed on the main BOM itself.
 """
 
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.query_builder.functions import Sum
+from frappe.utils import cint, flt, get_datetime, now_datetime
 
 from coach_works.services import subcontract
 from coach_works.services.estimate import first_operation_warning, require_subcontract_suppliers
@@ -22,6 +25,7 @@ SUBCONTRACT = "Subcontract"
 EXECUTIONS = (IN_HOUSE, SUBCONTRACT)
 WARRANTY = "Warranty Service"
 OPERATION_ITEM_SUFFIX = "-OP{0}"
+TRANSFERRED = "Material Transferred for Manufacture"
 
 
 # ---------------------------------------------------------------- plan
@@ -330,6 +334,10 @@ def _new_bom(item: str, company: str, project: str | None):
 			"project": project,
 			"is_active": 1,
 			"is_default": 1,
+			# Finish uses what was issued to the operation (less what came back), whatever the
+			# Manufacturing Settings say. It also keeps the BOM check off the transfers, which
+			# never carry the previous step's output (it is made straight into the next WIP).
+			"backflush_based_on": TRANSFERRED,
 		}
 	)
 	# generated from the estimate: the user starting the work need not be allowed to make BOMs
@@ -421,42 +429,132 @@ def _sales_order_line(job, fg: str) -> tuple[str | None, str | None]:
 
 
 @frappe.whitelist()
+def get_issue_plan(job: str) -> list[dict]:
+	"""The job's operations that still have materials to take from the store, with their WIP and rows.
+
+	An operation that only works on the previous operation's output (or is subcontracted) is not
+	listed: it has nothing to issue.
+	"""
+	frappe.get_doc("Coach Job", job).check_permission("read")
+	cards = frappe.get_list(
+		"Job Card",
+		filters={"coach_job": job, "docstatus": 0, "skip_material_transfer": 0, "is_subcontracted": 0},
+		fields=["name", "operation", "wip_warehouse", "workstation"],
+		order_by="sequence_id asc",
+	)
+	plan = []
+	for card in cards:
+		rows = issue_rows(frappe.get_doc("Job Card", card.name))
+		if rows:
+			plan.append({"job_card": card.name, **card, "rows": rows})
+	return plan
+
+
+def issue_rows(jc) -> list[dict]:
+	"""The card's own materials still to move into its WIP: [{item_code, item_name, qty, uom}]."""
+	if jc.docstatus != 0 or jc.skip_material_transfer or jc.is_subcontracted:
+		return []
+	outputs = _outputs(jc.work_order)
+	rows = {}
+	for item in jc.get("items") or []:
+		if item.item_code in outputs:
+			continue
+		pending = flt(item.required_qty) - flt(item.transferred_qty)
+		if pending <= 0:
+			continue
+		row = rows.setdefault(
+			item.item_code,
+			{"item_code": item.item_code, "item_name": item.item_name, "qty": 0.0, "uom": item.stock_uom},
+		)
+		row["qty"] += pending
+	return list(rows.values())
+
+
+def wip_rows(jc) -> list[dict]:
+	"""The card's own materials that are in its WIP now (issued, less returned and used)."""
+	outputs = _outputs(jc.work_order)
+	rows = {}
+	for item in jc.get("items") or []:
+		if item.item_code in outputs:
+			continue
+		in_wip = flt(item.transferred_qty) - flt(item.consumed_qty)
+		if in_wip <= 0:
+			continue
+		row = rows.setdefault(
+			item.item_code,
+			{
+				"item_code": item.item_code,
+				"item_name": item.item_name,
+				"qty": 0.0,
+				"uom": item.stock_uom,
+				"job_card_items": [],
+			},
+		)
+		row["qty"] += in_wip
+		row["job_card_items"].append((item.name, in_wip))
+	return list(rows.values())
+
+
+def _outputs(work_order: str, exclude_operation: str | None = None) -> set[str]:
+	"""Items made by the Work Order's operations (each one is made straight into the next WIP)."""
+	filters = {"parent": work_order, "parenttype": "Work Order"}
+	if exclude_operation:
+		filters["name"] = ["!=", exclude_operation]
+	outputs = set(frappe.get_all("Work Order Operation", filters=filters, pluck="finished_good"))
+	outputs.discard(None)
+	return outputs
+
+
+@frappe.whitelist()
 def issue_materials(job_card: str, store: str | None = None, rows: str | list | None = None) -> str:
 	"""Move a Job Card's materials from the store into its WIP and return the submitted Stock Entry.
 
-	`rows` ([{item_code, qty}]) limits and sets the quantities. The previous operation's output is
-	left out: it is made straight into this operation's WIP. Task 10 adds the shortage check.
+	`rows` ([{item_code, qty}]) limits the lines and may lower their quantities. The previous
+	operation's output is left out: it is made straight into this operation's WIP. When the store
+	is short of anything, nothing is posted and one message lists every short item.
 	"""
 	from erpnext.manufacturing.doctype.job_card.job_card import make_stock_entry
 
 	jc = frappe.get_doc("Job Card", job_card)
 	jc.check_permission("write")
 	frappe.has_permission("Stock Entry", "create", throw=True)
+	_refuse_finished(jc)
 	store = store or frappe.db.get_single_value("Coach Works Settings", "default_store")
 	if not store:
 		frappe.throw(_("Choose the store to take the materials from"), title=_("Store missing"))
 
 	wanted = None
-	if rows:
-		rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
-		wanted = {row.get("item_code"): flt(row.get("qty")) for row in rows if row.get("item_code")}
+	if rows not in (None, ""):
+		# an empty list means nothing was picked, not everything
+		rows = (frappe.parse_json(rows) if isinstance(rows, str) else rows) or []
+		wanted = {}
+		for row in rows:
+			if row.get("item_code"):
+				wanted[row["item_code"]] = wanted.get(row["item_code"], 0.0) + flt(row.get("qty"))
 
-	outputs = set(
-		frappe.get_all(
-			"Work Order Operation",
-			filters={"parent": jc.work_order, "parenttype": "Work Order"},
-			pluck="finished_good",
-		)
-	)
+	outputs = _outputs(jc.work_order)
+	# with excess transfers allowed, ERPNext offers rows that are already issued: never issue twice
+	pending = {item.name: flt(item.required_qty) - flt(item.transferred_qty) for item in jc.items}
 	entry = make_stock_entry(jc.name)
 	items = []
 	for row in entry.items:
-		if row.item_code in outputs:
+		if row.item_code in outputs or flt(pending.get(row.job_card_item)) <= 0:
 			continue
+		row.qty = min(flt(row.qty), flt(pending[row.job_card_item]))
 		if wanted is not None:
-			if flt(wanted.get(row.item_code)) <= 0:
+			qty = flt(wanted.get(row.item_code))
+			if qty <= 0:
 				continue
-			row.qty = wanted[row.item_code]
+			if qty > flt(row.qty) + 1e-9:
+				frappe.throw(
+					_("{0}: only {1} is still needed for {2}").format(
+						frappe.bold(row.item_name or row.item_code), _qty(row.qty), frappe.bold(jc.operation)
+					),
+					title=_("Too much"),
+				)
+			row.qty = qty
+			# the same item twice on the card: the first row takes all of it
+			wanted[row.item_code] = 0
 		row.s_warehouse = store
 		items.append(row)
 	if not items:
@@ -465,11 +563,437 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 			title=_("Nothing to issue"),
 		)
 
+	_refuse_shortage(items, store)
+
 	entry.set("items", items)
 	for idx, row in enumerate(entry.items, start=1):
 		row.idx = idx
 	entry.coach_job = jc.get("coach_job")
 	entry.project = jc.project
 	entry.insert()
-	entry.submit()
+	_submit_card_entry(entry, jc.name)
 	return entry.name
+
+
+def _submit_card_entry(entry, job_card: str) -> None:
+	if _returned_qty(job_card):
+		# ERPNext counts every issue, also the ones that came back, against the required qty
+		with _issue_again_allowed():
+			entry.submit()
+	else:
+		entry.submit()
+
+
+def _refuse_shortage(items, store: str) -> None:
+	"""One message naming every item the store has too little of. Nothing has been posted yet."""
+	from erpnext.stock.utils import get_stock_balance
+
+	need, names = {}, {}
+	for row in items:
+		# row.transfer_qty is stale when `rows` lowered the qty
+		qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
+		need[row.item_code] = need.get(row.item_code, 0.0) + qty
+		names[row.item_code] = row.item_name
+	short = []
+	for item_code, qty in need.items():
+		have = flt(get_stock_balance(item_code, store))
+		if have + 1e-9 < qty:
+			name = names[item_code] or frappe.db.get_value("Item", item_code, "item_name") or item_code
+			short.append(_("{0}: need {1}, have {2}").format(name, _qty(qty), _qty(have)))
+	if short:
+		frappe.throw(
+			_("{0} does not have enough of these:").format(frappe.bold(store)) + "<br>" + "<br>".join(short),
+			title=_("Not enough stock"),
+		)
+
+
+def _qty(qty) -> str:
+	return f"{flt(qty, 3):g}"
+
+
+@contextmanager
+def _issue_again_allowed():
+	"""Let ERPNext accept a card's entry after one of its materials was issued, returned and issued again.
+
+	ERPNext sums all issues of a card's material and refuses more than the required qty unless
+	Manufacturing Settings allow excess transfers. Returns (Material Transfer back to the store)
+	are not in that sum, so a re-issue after a return looks like an excess. Our own quantities
+	never go past what is still needed (see `issue_rows`), so the setting is treated as on for
+	this one submit only, in this request's settings cache; nothing is saved.
+	"""
+	cache = frappe.db.value_cache["Manufacturing Settings"]
+	cache["job_card_excess_transfer"] = 1
+	try:
+		yield
+	finally:
+		cache.pop("job_card_excess_transfer", None)
+
+
+@frappe.whitelist()
+def return_materials(job_card: str, rows: str | list) -> str:
+	"""Move unused materials from the Job Card's WIP back to the store they came from."""
+	jc = frappe.get_doc("Job Card", job_card)
+	jc.check_permission("write")
+	frappe.has_permission("Stock Entry", "create", throw=True)
+	_refuse_finished(jc)
+
+	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows or []
+	wanted = {}
+	for row in rows:
+		if row.get("item_code") and flt(row.get("qty")) > 0:
+			wanted[row["item_code"]] = wanted.get(row["item_code"], 0.0) + flt(row.get("qty"))
+	if not wanted:
+		frappe.throw(_("Enter how much to return"), title=_("Nothing to return"))
+
+	in_wip = {row["item_code"]: row for row in wip_rows(jc)}
+	entry = frappe.new_doc("Stock Entry")
+	entry.update(
+		{
+			"purpose": "Material Transfer",
+			"company": jc.company,
+			"job_card": jc.name,
+			"work_order": jc.work_order,
+			"coach_job": jc.get("coach_job"),
+			"project": jc.project,
+			"remarks": _("Returned from {0}").format(jc.operation),
+		}
+	)
+	entry.set_stock_entry_type()
+	for item_code, qty in wanted.items():
+		have = in_wip.get(item_code)
+		if not have or qty > flt(have["qty"]) + 1e-9:
+			name = (have or {}).get("item_name") or frappe.db.get_value("Item", item_code, "item_name")
+			frappe.throw(
+				_("{0}: only {1} is in {2}").format(
+					frappe.bold(name or item_code),
+					_qty(have["qty"] if have else 0),
+					frappe.bold(jc.wip_warehouse),
+				),
+				title=_("Too much"),
+			)
+		for job_card_item, available in have["job_card_items"]:
+			take = min(qty, available)
+			if take <= 0:
+				continue
+			entry.append(
+				"items",
+				{
+					"item_code": item_code,
+					"qty": take,
+					"uom": have["uom"],
+					"stock_uom": have["uom"],
+					"conversion_factor": 1,
+					"s_warehouse": jc.wip_warehouse,
+					"t_warehouse": _store_it_came_from(job_card_item),
+					"job_card_item": job_card_item,
+				},
+			)
+			qty -= take
+	entry.insert()
+	_submit_card_entry(entry, jc.name)
+	return entry.name
+
+
+def _store_it_came_from(job_card_item: str) -> str:
+	"""The store of the latest issue of this card row, else the default store."""
+	entry, row = frappe.qb.DocType("Stock Entry"), frappe.qb.DocType("Stock Entry Detail")
+	found = (
+		frappe.qb.from_(row)
+		.join(entry)
+		.on(entry.name == row.parent)
+		.select(row.s_warehouse)
+		.where(
+			(row.job_card_item == job_card_item)
+			& (entry.docstatus == 1)
+			& (entry.purpose == "Material Transfer for Manufacture")
+		)
+		.orderby(entry.posting_date, order=frappe.qb.desc)
+		.orderby(entry.creation, order=frappe.qb.desc)
+		.limit(1)
+	).run()
+	return (found and found[0][0]) or frappe.db.get_single_value("Coach Works Settings", "default_store")
+
+
+def _moved_qty(job_card: str, purpose: str) -> dict:
+	"""{job_card_item: qty} of the card's submitted entries of `purpose`."""
+	entry, row = frappe.qb.DocType("Stock Entry"), frappe.qb.DocType("Stock Entry Detail")
+	return frappe._dict(
+		(
+			frappe.qb.from_(row)
+			.join(entry)
+			.on(entry.name == row.parent)
+			.select(row.job_card_item, Sum(row.qty))
+			.where(
+				(entry.job_card == job_card)
+				& (entry.docstatus == 1)
+				& (entry.purpose == purpose)
+				& row.job_card_item.isnotnull()
+			)
+			.groupby(row.job_card_item)
+		).run()
+	)
+
+
+def _returned_qty(job_card: str) -> dict:
+	return _moved_qty(job_card, "Material Transfer")
+
+
+def sync_card_transfers(job_card: str) -> None:
+	"""Keep a card's transferred quantities net of returns (called after its entries post or cancel).
+
+	ERPNext only counts issues; a return is a plain Material Transfer it does not see. The net
+	figure is what Finish uses up and what tells whether materials are still in the WIP.
+	"""
+	returned = _returned_qty(job_card)
+	if not returned:
+		return
+	issued = _moved_qty(job_card, "Material Transfer for Manufacture")
+	items = frappe.get_all(
+		"Job Card Item",
+		filters={"parent": job_card, "parenttype": "Job Card"},
+		fields=["name", "transferred_qty"],
+	)
+	in_wip = 0.0
+	for item in items:
+		net = max(flt(issued.get(item.name)) - flt(returned.get(item.name)), 0)
+		in_wip += net
+		if flt(item.transferred_qty) != net:
+			frappe.db.set_value("Job Card Item", item.name, "transferred_qty", net, update_modified=False)
+	card = frappe.db.get_value("Job Card", job_card, ["transferred_qty", "for_quantity"], as_dict=True)
+	transferred = min(flt(card.transferred_qty), flt(card.for_quantity)) if in_wip > 0 else 0
+	if flt(card.transferred_qty) != transferred:
+		frappe.db.set_value("Job Card", job_card, "transferred_qty", transferred, update_modified=False)
+
+
+def complete_manufacture_rows(entry) -> None:
+	"""Make a job's Manufacture entry use up the previous step's output and only what is in the WIP.
+
+	Called before the entry is validated. ERPNext builds the rows from the Job Card; two cases need
+	help, both because the previous output is made straight into this WIP and never transferred:
+	- when consumption follows the transferred qty, that output gets qty 0 and is left out, so it
+	  is added here (BOM qty, from the card's WIP);
+	- a material is never used beyond what is in the WIP (issued, less returned and used).
+	"""
+	card = frappe.db.get_value(
+		"Job Card",
+		entry.job_card,
+		["name", "work_order", "wip_warehouse", "for_quantity", "operation_id", "skip_material_transfer"],
+		as_dict=True,
+	)
+	if not card or not card.work_order:
+		return
+	order = frappe.db.get_value(
+		"Work Order", card.work_order, ["coach_job", "track_semi_finished_goods"], as_dict=True
+	)
+	if not order or not order.coach_job or not order.track_semi_finished_goods:
+		return
+
+	outputs = _outputs(card.work_order, exclude_operation=card.operation_id)
+	share = min(flt(entry.fg_completed_qty) / flt(card.for_quantity), 1) if flt(card.for_quantity) else 1
+	items = frappe.get_all(
+		"Job Card Item",
+		filters={"parent": card.name, "parenttype": "Job Card"},
+		fields=[
+			"name",
+			"item_code",
+			"item_name",
+			"description",
+			"required_qty",
+			"transferred_qty",
+			"consumed_qty",
+			"stock_uom",
+		],
+		order_by="idx asc",
+	)
+	used = {}
+	for row in entry.items:
+		if row.s_warehouse and not row.is_finished_item:
+			used.setdefault(row.item_code, []).append(row)
+
+	to_add, in_wip = {}, {}
+	for item in items:
+		if item.item_code in outputs:
+			qty = flt(item.required_qty) * share - flt(item.consumed_qty)
+			if item.item_code not in used and qty > 0:
+				to_add[item.item_code] = _consumption_row(item, qty, card.wip_warehouse, entry.company)
+		elif not card.skip_material_transfer:
+			in_wip[item.item_code] = in_wip.get(item.item_code, 0.0) + max(
+				flt(item.transferred_qty) - flt(item.consumed_qty), 0
+			)
+
+	for item_code, available in in_wip.items():
+		for row in used.get(item_code, []):
+			row.qty = max(min(flt(row.qty), available), 0)
+			available -= flt(row.qty)
+	entry.set(
+		"items",
+		[row for row in entry.items if row.is_finished_item or not row.s_warehouse or flt(row.qty) > 0],
+	)
+	if to_add:
+		entry.add_to_stock_entry_detail(to_add)
+	for idx, row in enumerate(entry.items, start=1):
+		row.idx = idx
+
+
+def _consumption_row(item, qty: float, warehouse: str, company: str) -> frappe._dict:
+	return frappe._dict(
+		{
+			"item_code": item.item_code,
+			"item_name": item.item_name,
+			"description": item.description,
+			"qty": qty,
+			"stock_uom": item.stock_uom,
+			"uom": item.stock_uom,
+			"conversion_factor": 1,
+			"from_warehouse": warehouse,
+			"to_warehouse": "",
+			"job_card_item": item.name,
+			"expense_account": frappe.get_cached_value("Company", company, "stock_adjustment_account"),
+		}
+	)
+
+
+# ---------------------------------------------------------------- place and finish
+
+
+@frappe.whitelist()
+def change_wip(job_card: str, workstation: str | None, wip_warehouse: str) -> None:
+	"""Move an operation to another place (workstation and WIP) before its materials are issued.
+
+	The previous operation makes its output straight into this WIP, so its output follows the
+	change; once that output is made, the WIP can no longer change.
+	"""
+	jc = frappe.get_doc("Job Card", job_card)
+	jc.check_permission("write")
+	_refuse_finished(jc)
+	if flt(jc.transferred_qty) > 0:
+		frappe.throw(
+			_("Materials are already in {0}. Return them first.").format(frappe.bold(jc.wip_warehouse)),
+			title=_("Materials issued"),
+		)
+	workstation = workstation or jc.workstation
+	if workstation != jc.workstation and not frappe.db.exists("Workstation", workstation):
+		frappe.throw(_("Workstation {0} not found").format(frappe.bold(workstation)))
+	wip_warehouse = _check_warehouse(
+		wip_warehouse, jc.company, _("the work store of {0}").format(jc.operation)
+	)
+
+	if wip_warehouse != jc.wip_warehouse:
+		previous = _previous_operation(jc)
+		if previous:
+			cards = frappe.get_all(
+				"Job Card",
+				filters={"operation_id": previous.name, "docstatus": ["<", 2]},
+				fields=["name", "manufactured_qty"],
+			)
+			if any(flt(card.manufactured_qty) > 0 for card in cards):
+				frappe.throw(
+					_("The previous job's output is already in {0}.").format(frappe.bold(jc.wip_warehouse)),
+					title=_("Cannot move"),
+				)
+			for card in cards:
+				frappe.db.set_value("Job Card", card.name, "target_warehouse", wip_warehouse)
+			frappe.db.set_value("Work Order Operation", previous.name, "fg_warehouse", wip_warehouse)
+
+	# set directly: saving a later card before the earlier one is finished is refused by ERPNext
+	values = {"workstation": workstation, "wip_warehouse": wip_warehouse}
+	if workstation != jc.workstation:
+		values["hour_rate"] = flt(frappe.get_cached_value("Workstation", workstation, "hour_rate"))
+	jc.db_set(values)
+	if jc.operation_id:
+		frappe.db.set_value("Work Order Operation", jc.operation_id, values)
+
+
+def _previous_operation(jc):
+	"""The Work Order operation just before this card's one, by sequence."""
+	operations = frappe.get_all(
+		"Work Order Operation",
+		filters={"parent": jc.work_order, "parenttype": "Work Order"},
+		fields=["name", "operation", "sequence_id", "idx"],
+		order_by="idx asc",
+	)
+	operations.sort(key=lambda row: (cint(row.sequence_id), row.idx))
+	names = [row.name for row in operations]
+	if jc.operation_id not in names:
+		return None
+	position = names.index(jc.operation_id)
+	return operations[position - 1] if position else None
+
+
+@frappe.whitelist()
+def finish_operation(job_card: str) -> str:
+	"""Close the operation: submit its Job Card and make its output. Returns the Manufacture entry.
+
+	After the last operation the job moves to Quality Check.
+	"""
+	jc = frappe.get_doc("Job Card", job_card)
+	jc.check_permission("write")
+	_refuse_finished(jc)
+	if jc.is_subcontracted:
+		frappe.throw(
+			_("{0} is done by a subcontractor. It finishes when their work is received.").format(
+				frappe.bold(jc.operation)
+			),
+			title=_("Subcontracted"),
+		)
+	_refuse_out_of_order(jc)
+	if not jc.time_logs:
+		frappe.throw(
+			_("No time is recorded on {0} yet. Start the job first.").format(frappe.bold(jc.operation)),
+			title=_("Not started"),
+		)
+	if not jc.skip_material_transfer and not flt(jc.transferred_qty) and issue_rows(jc):
+		frappe.throw(
+			_("Issue the materials for {0} first.").format(frappe.bold(jc.operation)),
+			title=_("Materials not issued"),
+		)
+
+	now = now_datetime()
+	for row in jc.time_logs:
+		if row.from_time and not row.to_time:
+			row.to_time = max(now, get_datetime(row.from_time))
+	accounted = (
+		sum(flt(row.completed_qty) for row in jc.time_logs) + flt(jc.process_loss_qty) + flt(jc.pending_qty)
+	)
+	short = flt(jc.for_quantity) - accounted
+	if short > 0:
+		jc.time_logs[-1].completed_qty = flt(jc.time_logs[-1].completed_qty) + short
+	jc.is_paused = 0
+	jc.submit()
+
+	entry = jc.make_stock_entry_for_semi_fg_item(auto_submit=True)
+
+	production_item = frappe.db.get_value("Work Order", jc.work_order, "production_item")
+	if jc.get("coach_job") and jc.finished_good == production_item:
+		advance_stage(jc.coach_job, "Quality Check")
+	return entry["name"]
+
+
+def _refuse_finished(jc) -> None:
+	if jc.docstatus != 0:
+		frappe.throw(_("{0} is already finished").format(frappe.bold(jc.operation)), title=_("Finished"))
+
+
+def _refuse_out_of_order(jc) -> None:
+	"""ERPNext refuses a later operation before the earlier ones have made their output."""
+	if not jc.sequence_id:
+		return
+	earlier = frappe.get_all(
+		"Work Order Operation",
+		filters={"parent": jc.work_order, "parenttype": "Work Order", "sequence_id": ["<", jc.sequence_id]},
+		fields=["name", "operation"],
+		order_by="idx asc",
+	)
+	for operation in earlier:
+		made = sum(
+			flt(qty)
+			for qty in frappe.get_all(
+				"Job Card",
+				filters={"operation_id": operation.name, "docstatus": 1, "is_corrective_job_card": 0},
+				pluck="manufactured_qty",
+			)
+		)
+		if made <= 0:
+			frappe.throw(
+				_("Finish {0} first.").format(frappe.bold(operation.operation)), title=_("Not in order")
+			)
