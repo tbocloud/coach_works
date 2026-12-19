@@ -6,8 +6,6 @@ from a small submitted BOM (its materials plus the previous step's output); the 
 the job's finished good from materials listed on the main BOM itself.
 """
 
-from contextlib import contextmanager
-
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
@@ -519,9 +517,11 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	jc.check_permission("write")
 	frappe.has_permission("Stock Entry", "create", throw=True)
 	_refuse_finished(jc)
-	store = store or frappe.db.get_single_value("Coach Works Settings", "default_store")
-	if not store:
-		frappe.throw(_("Choose the store to take the materials from"), title=_("Store missing"))
+	store = _check_warehouse(
+		store or frappe.db.get_single_value("Coach Works Settings", "default_store"),
+		jc.company,
+		_("the store"),
+	)
 
 	wanted = None
 	if rows not in (None, ""):
@@ -531,6 +531,17 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 		for row in rows:
 			if row.get("item_code"):
 				wanted[row["item_code"]] = wanted.get(row["item_code"], 0.0) + flt(row.get("qty"))
+
+	if wanted is not None:
+		materials = {item.item_code for item in jc.items}
+		unknown = [code for code in wanted if code not in materials]
+		if unknown:
+			frappe.throw(
+				_("{0} is not a material of {1}").format(frappe.bold(unknown[0]), frappe.bold(jc.operation)),
+				title=_("Wrong material"),
+			)
+		if not any(qty > 0 for qty in wanted.values()):
+			frappe.throw(_("Enter how much to issue."), title=_("Nothing to issue"))
 
 	outputs = _outputs(jc.work_order)
 	# with excess transfers allowed, ERPNext offers rows that are already issued: never issue twice
@@ -571,17 +582,8 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	entry.coach_job = jc.get("coach_job")
 	entry.project = jc.project
 	entry.insert()
-	_submit_card_entry(entry, jc.name)
+	entry.submit()
 	return entry.name
-
-
-def _submit_card_entry(entry, job_card: str) -> None:
-	if _returned_qty(job_card):
-		# ERPNext counts every issue, also the ones that came back, against the required qty
-		with _issue_again_allowed():
-			entry.submit()
-	else:
-		entry.submit()
 
 
 def _refuse_shortage(items, store: str) -> None:
@@ -609,24 +611,6 @@ def _refuse_shortage(items, store: str) -> None:
 
 def _qty(qty) -> str:
 	return f"{flt(qty, 3):g}"
-
-
-@contextmanager
-def _issue_again_allowed():
-	"""Let ERPNext accept a card's entry after one of its materials was issued, returned and issued again.
-
-	ERPNext sums all issues of a card's material and refuses more than the required qty unless
-	Manufacturing Settings allow excess transfers. Returns (Material Transfer back to the store)
-	are not in that sum, so a re-issue after a return looks like an excess. Our own quantities
-	never go past what is still needed (see `issue_rows`), so the setting is treated as on for
-	this one submit only, in this request's settings cache; nothing is saved.
-	"""
-	cache = frappe.db.value_cache["Manufacturing Settings"]
-	cache["job_card_excess_transfer"] = 1
-	try:
-		yield
-	finally:
-		cache.pop("job_card_excess_transfer", None)
 
 
 @frappe.whitelist()
@@ -690,7 +674,7 @@ def return_materials(job_card: str, rows: str | list) -> str:
 			)
 			qty -= take
 	entry.insert()
-	_submit_card_entry(entry, jc.name)
+	entry.submit()
 	return entry.name
 
 
@@ -728,6 +712,8 @@ def _moved_qty(job_card: str, purpose: str) -> dict:
 				& (entry.docstatus == 1)
 				& (entry.purpose == purpose)
 				& row.job_card_item.isnotnull()
+				# a return is a plain transfer that Coach Works made for the job
+				& ((entry.purpose != "Material Transfer") | entry.coach_job.isnotnull())
 			)
 			.groupby(row.job_card_item)
 		).run()
@@ -738,31 +724,45 @@ def _returned_qty(job_card: str) -> dict:
 	return _moved_qty(job_card, "Material Transfer")
 
 
-def sync_card_transfers(job_card: str) -> None:
-	"""Keep a card's transferred quantities net of returns (called after its entries post or cancel).
-
-	ERPNext only counts issues; a return is a plain Material Transfer it does not see. The net
-	figure is what Finish uses up and what tells whether materials are still in the WIP.
-	"""
-	returned = _returned_qty(job_card)
-	if not returned:
-		return
+def net_transferred_qty(job_card: str) -> dict:
+	"""{job_card_item: issued less returned} of a card (see overrides.CoachJobCard)."""
 	issued = _moved_qty(job_card, "Material Transfer for Manufacture")
-	items = frappe.get_all(
-		"Job Card Item",
-		filters={"parent": job_card, "parenttype": "Job Card"},
-		fields=["name", "transferred_qty"],
-	)
-	in_wip = 0.0
-	for item in items:
-		net = max(flt(issued.get(item.name)) - flt(returned.get(item.name)), 0)
-		in_wip += net
-		if flt(item.transferred_qty) != net:
-			frappe.db.set_value("Job Card Item", item.name, "transferred_qty", net, update_modified=False)
-	card = frappe.db.get_value("Job Card", job_card, ["transferred_qty", "for_quantity"], as_dict=True)
-	transferred = min(flt(card.transferred_qty), flt(card.for_quantity)) if in_wip > 0 else 0
-	if flt(card.transferred_qty) != transferred:
-		frappe.db.set_value("Job Card", job_card, "transferred_qty", transferred, update_modified=False)
+	returned = _returned_qty(job_card)
+	return {name: flt(qty) - flt(returned.get(name)) for name, qty in issued.items()}
+
+
+def returned_by_operation(work_order: str) -> dict:
+	"""{(item_code, store, operation_row_id, operation): qty} returned from the Work Order's cards."""
+	entry, row = frappe.qb.DocType("Stock Entry"), frappe.qb.DocType("Stock Entry Detail")
+	card = frappe.qb.DocType("Job Card")
+	data = (
+		frappe.qb.from_(row)
+		.join(entry)
+		.on(entry.name == row.parent)
+		.join(card)
+		.on(card.name == entry.job_card)
+		.select(
+			row.item_code,
+			row.original_item,
+			row.t_warehouse,
+			card.operation_row_id,
+			card.operation,
+			Sum(row.transfer_qty).as_("qty"),
+		)
+		.where(
+			(entry.work_order == work_order)
+			& (entry.docstatus == 1)
+			& (entry.purpose == "Material Transfer")
+			& entry.coach_job.isnotnull()
+			& row.job_card_item.isnotnull()
+		)
+		.groupby(row.item_code, row.original_item, row.t_warehouse, card.operation_row_id, card.operation)
+	).run(as_dict=True)
+	returned = {}
+	for d in data:
+		key = (d.original_item or d.item_code, d.t_warehouse, d.operation_row_id, d.operation)
+		returned[key] = returned.get(key, 0.0) + flt(d.qty)
+	return returned
 
 
 def complete_manufacture_rows(entry) -> None:
@@ -894,6 +894,10 @@ def change_wip(job_card: str, workstation: str | None, wip_warehouse: str) -> No
 			for card in cards:
 				frappe.db.set_value("Job Card", card.name, "target_warehouse", wip_warehouse)
 			frappe.db.set_value("Work Order Operation", previous.name, "fg_warehouse", wip_warehouse)
+		else:
+			# the Work Order's own WIP is the first operation's one (see start_work); set directly,
+			# as the submitted Work Order cannot be saved
+			frappe.db.set_value("Work Order", jc.work_order, "wip_warehouse", wip_warehouse)
 
 	# set directly: saving a later card before the earlier one is finished is refused by ERPNext
 	values = {"workstation": workstation, "wip_warehouse": wip_warehouse}

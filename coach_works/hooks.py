@@ -24,6 +24,12 @@ doctype_js = {
 	"Job Card": "public/js/job_card.js",
 }
 
+# returns count against issues on a job's cards and Work Order (see overrides/manufacturing.py)
+extend_doctype_class = {
+	"Job Card": ["coach_works.overrides.manufacturing.CoachJobCard"],
+	"Work Order": ["coach_works.overrides.manufacturing.CoachWorkOrder"],
+}
+
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 
@@ -42,8 +48,6 @@ doc_events = {
 	},
 	"Stock Entry": {
 		"before_validate": "coach_works.events.stock_entry_before_validate",
-		"on_submit": "coach_works.events.stock_entry_after_post",
-		"on_cancel": "coach_works.events.stock_entry_after_post",
 	},
 	"Payment Entry": {
 		"on_submit": "coach_works.events.payment_entry_on_submit",

@@ -174,15 +174,3 @@ def stock_entry_before_validate(doc, method=None):
 		from coach_works.services.production import complete_manufacture_rows
 
 		complete_manufacture_rows(doc)
-
-
-def stock_entry_after_post(doc, method=None):
-	"""After an issue or return posts or is cancelled, the card's quantities are net of returns."""
-	if (
-		doc.get("job_card")
-		and doc.get("coach_job")
-		and doc.purpose in ("Material Transfer", "Material Transfer for Manufacture")
-	):
-		from coach_works.services.production import sync_card_transfers
-
-		sync_card_transfers(doc.job_card)

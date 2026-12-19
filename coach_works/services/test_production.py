@@ -257,6 +257,63 @@ class TestMaterialsAndFinish(ERPNextTestSuite):
 		issue_materials(card, STORE)
 		self.assertEqual(card_item_transferred(card, material), 2)
 
+	def test_partial_return_then_issue_again(self):
+		"""Default settings: issue 2, return 1, issue that 1 again."""
+		self.start()
+		card = self.cards["Paint"]
+		material = "_Test Coach Paint Material"
+		issue_materials(card, STORE)
+		return_materials(card, [{"item_code": material, "qty": 1}])
+		self.assertEqual(card_item_transferred(card, material), 1)
+		self.assertEqual(work_order_item_transferred(self.work_order, material), 1)
+
+		issue_materials(card, STORE, [{"item_code": material, "qty": 1}])
+		self.assertEqual(card_item_transferred(card, material), 2)
+		self.assertEqual(work_order_item_transferred(self.work_order, material), 2)
+
+	def test_return_issue_return_and_cancel(self):
+		self.start()
+		card = self.cards["Paint"]
+		material = "_Test Coach Paint Material"
+		wip = frappe.db.get_value("Job Card", card, "wip_warehouse")
+		issue_materials(card, STORE)
+		return_materials(card, [{"item_code": material, "qty": 2}])
+		issue_materials(card, STORE)
+		self.assertEqual(card_item_transferred(card, material), 2)
+		last_return = return_materials(card, [{"item_code": material, "qty": 1}])
+		self.assertEqual(card_item_transferred(card, material), 1)
+
+		frappe.get_doc("Stock Entry", last_return).cancel()
+
+		self.assertEqual(card_item_transferred(card, material), 2)
+		self.assertEqual(work_order_item_transferred(self.work_order, material), 2)
+		self.assertEqual(stock_qty(material, wip), 2)
+		# nothing more can be issued: all of it is in the WIP again
+		with self.assertRaises(frappe.ValidationError):
+			issue_materials(card, STORE)
+
+	def test_issue_materials_checks_store_and_rows(self):
+		self.start()
+		card = self.cards["Paint"]
+		with self.assertRaises(frappe.ValidationError):
+			issue_materials(card, "All Warehouses - _TC")  # a group
+		with self.assertRaises(frappe.ValidationError) as caught:
+			issue_materials(card, STORE, [{"item_code": "_Test Coach Paint Material", "qty": 0}])
+		self.assertIn("Enter how much to issue", str(caught.exception))
+		with self.assertRaises(frappe.ValidationError) as caught:
+			issue_materials(card, STORE, [{"item_code": "_Test Coach Fabrication Material", "qty": 1}])
+		self.assertIn("is not a material of", str(caught.exception))
+		self.assertFalse(frappe.db.exists("Stock Entry", {"job_card": card}))
+
+	def test_change_wip_of_first_operation_moves_the_work_order_wip(self):
+		self.start()
+		fabrication = self.cards["Fabrication"]
+		return_materials(fabrication, [{"item_code": "_Test Coach Fabrication Material", "qty": 2}])
+		new_wip = make_warehouse("_Test Coach Frame Bay")
+		change_wip(fabrication, None, new_wip)
+		self.assertEqual(frappe.db.get_value("Work Order", self.work_order, "wip_warehouse"), new_wip)
+		self.assertEqual(frappe.db.get_value("Job Card", fabrication, "wip_warehouse"), new_wip)
+
 	def test_change_wip_only_before_issue(self):
 		self.start()
 		electrical, fabrication = self.cards["Electrical"], self.cards["Fabrication"]
@@ -366,6 +423,12 @@ def log_time(card, hour):
 
 def card_item_transferred(card, item_code):
 	return frappe.db.get_value("Job Card Item", {"parent": card, "item_code": item_code}, "transferred_qty")
+
+
+def work_order_item_transferred(work_order, item_code):
+	return frappe.db.get_value(
+		"Work Order Item", {"parent": work_order, "item_code": item_code}, "transferred_qty"
+	)
 
 
 def stock_qty(item_code, warehouse):

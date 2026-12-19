@@ -25,7 +25,7 @@ Object.assign(coach_works.job_card, {
 		}
 	},
 
-	rows_table(rows, label) {
+	rows_table(rows, label, extra_fields = []) {
 		return {
 			fieldtype: "Table",
 			fieldname: "rows",
@@ -41,8 +41,9 @@ Object.assign(coach_works.job_card, {
 					label: __("Material"),
 					read_only: 1,
 					in_list_view: 1,
-					columns: 6,
+					columns: extra_fields.length ? 4 : 6,
 				},
+				...extra_fields,
 				{
 					fieldtype: "Float",
 					fieldname: "qty",
@@ -113,10 +114,28 @@ Object.assign(coach_works.job_card, {
 					fieldtype: "HTML",
 					options: `<p>${__("Enter what goes back to the store.")}</p>`,
 				},
-				this.rows_table(rows, __("In {0}", [frm.doc.wip_warehouse])),
+				// quantities start at 0: only what is typed goes back
+				this.rows_table(
+					rows.map((row) => ({ ...row, in_wip: row.qty, qty: 0 })),
+					__("In {0}", [frm.doc.wip_warehouse]),
+					[
+						{
+							fieldtype: "Float",
+							fieldname: "in_wip",
+							label: __("There Now"),
+							read_only: 1,
+							in_list_view: 1,
+							columns: 2,
+						},
+					]
+				),
 			],
 			primary_action_label: __("Return"),
 			primary_action: async (values) => {
+				if (!this.picked(values).length) {
+					frappe.msgprint(__("Enter how much to return."));
+					return;
+				}
 				await frappe.call({
 					method: `${this.METHODS}.return_materials`,
 					args: { job_card: frm.doc.name, rows: this.picked(values) },
