@@ -15,6 +15,7 @@ Object.assign(coach_works.coach_job, {
 	/*
 	 * The one primary button for each stage. Later tasks register their entry here:
 	 *   Enquiry / Estimating -> Make Estimate (Task 5)
+	 *   Quoted               -> Open Quotation (the customer's answer is recorded there)
 	 *   Ordered              -> Start Work
 	 *   In Work              -> Issue Materials
 	 *   Quality Check        -> Quality Check
@@ -37,6 +38,11 @@ Object.assign(coach_works.coach_job, {
 				show: () => frappe.model.can_create("Work Order"),
 				action: (frm) => coach_works.coach_job.start_work(frm),
 			},
+		},
+		Quoted: {
+			label: "Open Quotation",
+			show: () => frappe.model.can_read("Quotation"),
+			action: (frm) => coach_works.coach_job.open_quotation(frm),
 		},
 		Ordered: {
 			label: "Start Work",
@@ -131,6 +137,26 @@ Object.assign(coach_works.coach_job, {
 		}
 		if (!entry || (entry.show && !entry.show(frm))) return;
 		frm.add_custom_button(__(entry.label), () => entry.action(frm)).addClass("btn-primary");
+	},
+
+	async open_quotation(frm) {
+		// the latest quotation still waiting for the customer's answer
+		const [quotation] = await frappe.db.get_list("Quotation", {
+			filters: {
+				coach_job: frm.doc.name,
+				docstatus: ["<", 2],
+				status: ["not in", ["Lost", "Ordered", "Expired"]],
+			},
+			fields: ["name"],
+			order_by: "creation desc",
+			limit: 1,
+		});
+		if (quotation) {
+			frappe.set_route("Form", "Quotation", quotation.name);
+		} else {
+			frappe.route_options = { coach_job: frm.doc.name };
+			frappe.set_route("List", "Quotation");
+		}
 	},
 
 	async make_estimate(frm, estimate_type = "Initial") {
