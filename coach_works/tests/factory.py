@@ -203,10 +203,11 @@ def make_build_rows(material_qty: float = 2, stock_qty: float = 10) -> tuple[lis
 	return operations, materials
 
 
-def make_ordered_job(job=None, without_materials: tuple = (), **job_kwargs):
+def make_ordered_job(job=None, without_materials: tuple = (), extra_materials: tuple = (), **job_kwargs):
 	"""The full chain to an order: job, estimate with BUILD_OPERATIONS, submitted Quotation, accepted.
 
-	Operations named in `without_materials` get no material rows.
+	Operations named in `without_materials` get no material rows. `extra_materials` are more
+	estimate material rows (dicts), added as given.
 
 	Returns (job, estimate, sales_order name), all reloaded.
 	"""
@@ -215,6 +216,7 @@ def make_ordered_job(job=None, without_materials: tuple = (), **job_kwargs):
 	job = job or make_coach_job(**job_kwargs)
 	operations, materials = make_build_rows()
 	materials = [row for row in materials if row["operation"] not in without_materials]
+	materials += [dict(row) for row in extra_materials]
 	estimate = make_estimate(job.name, operations=operations, materials=materials)
 	quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
 	quotation.submit()
@@ -224,6 +226,19 @@ def make_ordered_job(job=None, without_materials: tuple = (), **job_kwargs):
 		frappe.get_doc("Build Estimate", estimate.name),
 		sales_order,
 	)
+
+
+def make_supplier(name: str = "_Test Coach Subcontractor") -> str:
+	if not frappe.db.exists("Supplier", name):
+		frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": name,
+				"supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+				or "All Supplier Groups",
+			}
+		).insert()
+	return name
 
 
 def make_user(email: str, roles: list[str]) -> str:
