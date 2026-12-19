@@ -54,6 +54,7 @@ class TestSetup(ERPNextTestSuite):
 		self.assertEqual(settings.warranty_months, 12)
 		self.assertEqual(settings.overhead_percent, 10)
 		self.assertEqual(settings.body_work_item_group, "Coach Works Build")
+		self.assertTrue(frappe.db.exists("Item Group", "Coach Works Build"))
 		self.assertTrue(settings.warranty_expense_account.endswith(" - _TC"))
 		self.assertEqual(
 			frappe.db.get_value("Account", settings.warranty_expense_account, "root_type"), "Expense"

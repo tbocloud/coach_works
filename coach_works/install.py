@@ -88,7 +88,10 @@ def sync_vehicle_types():
 
 
 def sync_item_group():
-	if not frappe.db.exists("Item Group", BUILD_ITEM_GROUP):
+	"""Needs the root "All Item Groups", which the setup wizard creates; skipped on a bare install."""
+	if frappe.db.exists("Item Group", "All Item Groups") and not frappe.db.exists(
+		"Item Group", BUILD_ITEM_GROUP
+	):
 		frappe.get_doc(
 			{
 				"doctype": "Item Group",

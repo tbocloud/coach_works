@@ -8,6 +8,8 @@ import frappe
 from frappe import _
 from frappe.utils import nowdate
 
+from coach_works.install import BUILD_ITEM_GROUP, sync_item_group
+
 COMPANY = "_Test Company"
 
 
@@ -83,9 +85,12 @@ def setup_coach_settings():
 		"name",
 		order_by="name asc",
 	)
+	# a bare CI install has no root item group when after_migrate runs, so make sure the group exists
+	sync_item_group()
 	settings = frappe.get_single("Coach Works Settings")
 	settings.update(
 		{
+			"body_work_item_group": BUILD_ITEM_GROUP,
 			"company": COMPANY,
 			"default_store": "Stores - _TC",
 			"fg_warehouse": "Finished Goods - _TC",
