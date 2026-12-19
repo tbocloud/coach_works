@@ -32,6 +32,8 @@ PAYMENT_TERMS = [
 ]
 BUILD_ITEM_GROUP = "Coach Works Build"
 QUOTATION_PRINT_FORMAT = "Unicorn Quotation"
+# bodies (including cabs) for motor vehicles
+DEFAULT_HSN_CODE = "8707"
 
 VEHICLE_TYPES = [
 	"Food Truck",
@@ -152,6 +154,10 @@ def sync_settings():
 		changed = bool(settings.company)
 	if not settings.body_work_item_group and frappe.db.exists("Item Group", BUILD_ITEM_GROUP):
 		settings.body_work_item_group = BUILD_ITEM_GROUP
+		changed = True
+	if not settings.default_hsn_code:
+		# a site saved before the field existed has no value stored, so the field default never applies
+		settings.default_hsn_code = DEFAULT_HSN_CODE
 		changed = True
 	if not settings.quotation_print_format and frappe.db.exists("Print Format", QUOTATION_PRINT_FORMAT):
 		settings.quotation_print_format = QUOTATION_PRINT_FORMAT

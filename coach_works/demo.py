@@ -19,7 +19,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, get_datetime, nowdate
 
-from coach_works.install import BUILD_ITEM_GROUP, sync_item_group
+from coach_works.install import BUILD_ITEM_GROUP, DEFAULT_HSN_CODE, sync_item_group
 
 MATERIAL_ITEM_GROUP = "Coach Works Materials"
 STOCK_REMARK = "Coach Works demo stock"
@@ -361,6 +361,9 @@ def _fill_settings(run) -> None:
 		sync_item_group()
 		settings.body_work_item_group = BUILD_ITEM_GROUP
 		changed.append("item group for builds")
+	if not settings.default_hsn_code:
+		settings.default_hsn_code = DEFAULT_HSN_CODE
+		changed.append("HSN code for build items")
 	if not settings.default_store:
 		settings.default_store = run.main_store
 		changed.append("default store")

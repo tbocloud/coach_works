@@ -10,6 +10,7 @@
   "fg_warehouse",
   "column_break_1",
   "body_work_item_group",
+  "default_hsn_code",
   "quotation_print_format",
   "warranty_section",
   "warranty_months",
@@ -56,6 +57,13 @@
    "description": "Filled in as Coach Works Build when the app is installed."
   },
   {
+   "default": "8707",
+   "description": "Set on every new build item, for GST. 8707 is bodies for motor vehicles.",
+   "fieldname": "default_hsn_code",
+   "fieldtype": "Data",
+   "label": "HSN code for build items"
+  },
+  {
    "fieldname": "quotation_print_format",
    "fieldtype": "Link",
    "label": "Quotation Print Format",
@@ -93,7 +101,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-19 12:00:00.000000",
+ "modified": "2026-12-19 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Coach Works Settings",
