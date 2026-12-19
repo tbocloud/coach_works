@@ -61,6 +61,14 @@ def require_bom_backflush() -> None:
 		)
 
 
+def _coach_jobs_only(sco):
+	if not sco.get("coach_job"):
+		frappe.throw(
+			_("Subcontracting Order {0} is not for a Coach job").format(frappe.bold(sco.name)),
+			title=_("Not a Coach job"),
+		)
+
+
 def _mapped(mapper, *args):
 	"""Run one ERPNext mapper as Administrator and return its (unsaved) document.
 
@@ -92,6 +100,8 @@ def _mapped(mapper, *args):
 			local.session.data = data
 			local.form_dict = form_dict
 			local.cache = cache
+	if isinstance(doc, dict) and not hasattr(doc, "get_all_children") and doc.get("doctype"):
+		doc = frappe.get_doc(doc)
 	doc.owner = user
 	for row in doc.get_all_children():
 		row.owner = user
@@ -419,6 +429,7 @@ def send_materials(subcontracting_order: str, rows: str | list | None = None) ->
 	sco = frappe.get_doc("Subcontracting Order", subcontracting_order)
 	if not may_handle_orders():
 		frappe.throw_permission_error()
+	_coach_jobs_only(sco)
 	frappe.has_permission("Stock Entry", "create", throw=True)
 	if sco.docstatus != 1 or sco.status == "Closed":
 		frappe.throw(_("Subcontracting Order {0} is not open").format(frappe.bold(sco.name)))
@@ -481,7 +492,9 @@ def send_materials(subcontracting_order: str, rows: str | list | None = None) ->
 		for row in picks
 	]
 	# the mapper checks read on the order, which a supervisor lacks: it runs as Administrator
-	entry = frappe.new_doc("Stock Entry").update(_mapped(make_rm_stock_entry, sco.name, rm_items))
+	entry = _mapped(
+		make_rm_stock_entry, sco.name, rm_items, "Subcontracting Order", frappe.new_doc("Stock Entry")
+	)
 	entry.coach_job = sco.get("coach_job")
 	entry.project = sco.project
 	entry.insert()
@@ -509,6 +522,7 @@ def receive(subcontracting_order: str) -> str:
 	# the people who see the work come back; the Job Cards' write permission is checked below
 	if not may_handle_orders():
 		frappe.throw_permission_error()
+	_coach_jobs_only(sco)
 	require_bom_backflush()
 	if not can_receive(sco):
 		frappe.throw(
