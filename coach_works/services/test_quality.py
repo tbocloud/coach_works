@@ -130,7 +130,11 @@ class TestQualityInspection(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "stage"), "Quality Check")
 		comments = frappe.get_all(
 			"Comment",
-			filters={"reference_doctype": "Coach Job", "reference_name": self.job.name, "comment_type": "Comment"},
+			filters={
+				"reference_doctype": "Coach Job",
+				"reference_name": self.job.name,
+				"comment_type": "Comment",
+			},
 			pluck="content",
 		)
 		self.assertTrue(

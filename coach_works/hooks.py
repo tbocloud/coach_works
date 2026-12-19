@@ -55,6 +55,11 @@ doc_events = {
 		"on_submit": "coach_works.events.payment_entry_on_submit",
 		"on_cancel": "coach_works.events.payment_entry_on_cancel",
 	},
+	"Quality Inspection": {
+		"before_validate": "coach_works.events.quality_inspection_before_validate",
+		"validate": "coach_works.events.quality_inspection_validate",
+		"on_submit": "coach_works.events.quality_inspection_on_submit",
+	},
 }
 
 permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}

@@ -232,3 +232,30 @@ def stock_entry_before_validate(doc, method=None):
 		from coach_works.services.production import complete_manufacture_rows
 
 		complete_manufacture_rows(doc)
+
+
+def quality_inspection_before_validate(doc, method=None):
+	"""A job's inspection is marked by hand, so ERPNext does not work out the statuses itself."""
+	if doc.get("coach_job"):
+		from coach_works.services.quality import set_manual
+
+		set_manual(doc)
+
+
+def quality_inspection_validate(doc, method=None):
+	"""Overall result -> status, PASS only with every point OK, and NOT OK points tagged to their workers."""
+	if not doc.get("coach_job"):
+		return
+	from coach_works.services.quality import check_result, tag_not_ok_points
+
+	check_result(doc)
+	tag_not_ok_points(doc)
+
+
+def quality_inspection_on_submit(doc, method=None):
+	"""PASS moves the job to Ready; FAIL or REWORK keeps it in Quality Check with a note of the NOT OK points."""
+	if not doc.get("coach_job"):
+		return
+	from coach_works.services.quality import after_submit
+
+	after_submit(doc)

@@ -4,6 +4,7 @@ Object.assign(coach_works.coach_job, {
 	METHODS: "coach_works.job_work.doctype.coach_job.coach_job",
 	STAGE_METHODS: "coach_works.services.stage",
 	PRODUCTION_METHODS: "coach_works.services.production",
+	QUALITY_METHODS: "coach_works.services.quality",
 	MANAGER_ROLES: ["Coach Manager", "System Manager"],
 	// extra work found during the build can be estimated in these stages
 	ADDITIONAL_WORK_STAGES: ["Ordered", "In Work", "Quality Check", "Ready"],
@@ -38,6 +39,11 @@ Object.assign(coach_works.coach_job, {
 			label: "Issue Materials",
 			show: () => frappe.model.can_create("Stock Entry"),
 			action: (frm) => coach_works.coach_job.issue_materials(frm),
+		},
+		"Quality Check": {
+			label: "Quality Check",
+			show: () => frappe.model.can_create("Quality Inspection"),
+			action: (frm) => coach_works.coach_job.quality_check(frm),
 		},
 	},
 
@@ -106,6 +112,17 @@ Object.assign(coach_works.coach_job, {
 			freeze: true,
 		});
 		frappe.set_route("Form", "Build Estimate", message);
+	},
+
+	// opens the job's checklist: the draft already started, or a new one
+	async quality_check(frm) {
+		if (frm.is_dirty()) await frm.save();
+		const { message } = await frappe.call({
+			method: `${this.QUALITY_METHODS}.start_qc`,
+			args: { job: frm.doc.name },
+			freeze: true,
+		});
+		frappe.set_route("Form", "Quality Inspection", message);
 	},
 
 	// `estimate`: an accepted Additional estimate; without it, the job's own work starts

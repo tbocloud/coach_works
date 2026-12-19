@@ -306,7 +306,9 @@ def finish_job(job: str, workers: dict | None = None, store: str = "Stores - _TC
 	work_order = start_work(job, get_start_plan(job), store)
 	cards = {
 		row.operation: row.name
-		for row in frappe.get_all("Job Card", filters={"work_order": work_order}, fields=["name", "operation"])
+		for row in frappe.get_all(
+			"Job Card", filters={"work_order": work_order}, fields=["name", "operation"]
+		)
 	}
 	for hour, (operation, _workstation) in enumerate(BUILD_OPERATIONS, start=8):
 		card = cards[operation]

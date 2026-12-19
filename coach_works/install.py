@@ -1,4 +1,4 @@
-"""Defaults a fresh site needs: roles, custom fields, work stages, vehicle types and settings.
+"""Defaults a fresh site needs: roles, custom fields, work stages, vehicle types, settings and QC templates.
 
 Everything here only fills what is missing, so a site's own edits are never overwritten.
 """
@@ -7,7 +7,7 @@ import os
 
 import frappe
 
-from coach_works.setup import custom_fields
+from coach_works.setup import custom_fields, qc_templates
 from coach_works.setup.roles import sync_permissions, sync_roles
 
 # (stage, colour, job status)
@@ -57,6 +57,8 @@ def after_migrate():
 	sync_item_group()
 	sync_payment_terms()
 	sync_settings()
+	# after custom_fields.apply: each parameter group carries its operation
+	qc_templates.sync()
 
 
 def sync_module_def():
