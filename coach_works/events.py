@@ -1,7 +1,7 @@
 """Document event handlers for standard ERPNext DocTypes.
 
-Hooked from `hooks.doc_events`. The v1 handlers were removed with Coach Work Order; the v2
-handlers are added here as the flow is built.
+Hooked from `hooks.doc_events`. The heavier work lives in coach_works/services; these handlers
+only pick out the job's documents and call it.
 """
 
 import frappe
@@ -321,6 +321,31 @@ def stock_entry_before_validate(doc, method=None):
 		from coach_works.services.production import complete_manufacture_rows
 
 		complete_manufacture_rows(doc)
+
+
+def stock_entry_on_submit(doc, method=None):
+	"""The job's finished good is made (by Finish or ERPNext's own Job Card button): Quality Check."""
+	if doc.purpose != "Manufacture" or not (doc.get("job_card") and doc.get("coach_job") and doc.work_order):
+		return
+	production_item = frappe.db.get_value("Work Order", doc.work_order, "production_item")
+	if any(row.item_code == production_item and row.t_warehouse for row in doc.items):
+		from coach_works.services.production import move_to_quality_check
+
+		move_to_quality_check(doc.coach_job, doc.work_order)
+
+
+def subcontracting_receipt_on_submit(doc, method=None):
+	"""The subcontractor made the job's finished good (the last operation): Quality Check."""
+	from coach_works.services.production import move_to_quality_check
+
+	for job_card in dict.fromkeys(row.get("job_card") for row in doc.items if row.get("job_card")):
+		card = frappe.db.get_value(
+			"Job Card", job_card, ["coach_job", "work_order", "finished_good"], as_dict=True
+		)
+		if not (card and card.coach_job and card.work_order):
+			continue
+		if card.finished_good == frappe.db.get_value("Work Order", card.work_order, "production_item"):
+			move_to_quality_check(card.coach_job, card.work_order)
 
 
 def stock_entry_before_cancel(doc, method=None):

@@ -36,7 +36,7 @@ after_migrate = "coach_works.install.after_migrate"
 
 fixtures = [{"dt": "Role", "filters": [["role", "in", ROLES]]}]
 
-# Handlers live in coach_works/events.py; later tasks add more.
+# Handlers live in coach_works/events.py.
 doc_events = {
 	"Sales Order": {
 		"on_submit": "coach_works.events.sales_order_on_submit",
@@ -62,8 +62,12 @@ doc_events = {
 	},
 	"Stock Entry": {
 		"before_validate": "coach_works.events.stock_entry_before_validate",
+		"on_submit": "coach_works.events.stock_entry_on_submit",
 		"before_cancel": "coach_works.events.stock_entry_before_cancel",
 		"on_cancel": "coach_works.events.stock_entry_on_cancel",
+	},
+	"Subcontracting Receipt": {
+		"on_submit": "coach_works.events.subcontracting_receipt_on_submit",
 	},
 	"Payment Entry": {
 		"on_submit": "coach_works.events.payment_entry_on_submit",

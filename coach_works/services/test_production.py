@@ -354,6 +354,26 @@ class TestMaterialsAndFinish(ERPNextTestSuite):
 			change_wip(self.cards["Electrical"], None, make_warehouse("_Test Coach Wiring Bay"))
 		self.assertIn("previous job's output is already in", str(caught.exception))
 
+	def test_last_output_made_with_erpnext_button_moves_to_qc(self):
+		self.start()
+		for hour, operation in enumerate(("Fabrication", "Electrical"), start=8):
+			if operation != "Fabrication":
+				issue_materials(self.cards[operation], STORE)
+			log_time(self.cards[operation], hour)
+			finish_operation(self.cards[operation])
+		paint = self.cards["Paint"]
+		issue_materials(paint, STORE)
+		log_time(paint, 10)
+		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "stage"), "In Work")
+
+		# the last output recorded with ERPNext's own Job Card flow, not Finish
+		jc = frappe.get_doc("Job Card", paint)
+		jc.time_logs[-1].completed_qty = jc.for_quantity
+		jc.submit()
+		jc.make_stock_entry_for_semi_fg_item(auto_submit=True)
+
+		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "stage"), "Quality Check")
+
 	def test_finish_needs_time_and_order(self):
 		self.start()
 		with self.assertRaises(frappe.ValidationError) as caught:
