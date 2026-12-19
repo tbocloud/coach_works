@@ -2,6 +2,7 @@ import frappe
 
 from erpnext.tests.utils import ERPNextTestSuite
 
+from coach_works.services.estimate import require_body_work_line, require_subcontract_suppliers
 from coach_works.tests.factory import make_operation, make_stock_item, make_workstation
 
 
@@ -44,8 +45,6 @@ class TestBuildTemplate(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, doc.insert)
 
 	def test_one_body_work_line(self):
-		none = make_template(quote_lines=[{"description": "Extra", "qty": 1, "rate": 10}])
-		self.assertRaises(frappe.ValidationError, none.insert)
 		two = make_template(
 			quote_lines=[
 				{"description": "A", "qty": 1, "rate": 10, "is_body_work": 1},
@@ -53,3 +52,18 @@ class TestBuildTemplate(ERPNextTestSuite):
 			]
 		)
 		self.assertRaises(frappe.ValidationError, two.insert)
+		# a draft with no body-work line still saves, but quoting is refused
+		none = make_template(quote_lines=[{"description": "Extra", "qty": 1, "rate": 10}]).insert()
+		self.assertRaises(frappe.ValidationError, require_body_work_line, none)
+
+	def test_subcontract_supplier_needed_only_to_start(self):
+		doc = make_template()
+		doc.operations[0].execution = "Subcontract"
+		doc.insert()
+		self.assertRaises(frappe.ValidationError, require_subcontract_suppliers, doc)
+
+	def test_duplicate_operation_refused(self):
+		doc = make_template()
+		row = doc.operations[0]
+		doc.append("operations", {"operation": row.operation, "workstation": row.workstation})
+		self.assertRaises(frappe.ValidationError, doc.insert)
