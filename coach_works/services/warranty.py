@@ -9,6 +9,7 @@ Expense account on that Project, marks the job Delivered and disables the job's 
 
 import re
 
+import erpnext
 import frappe
 from frappe import _
 from frappe.utils import flt, today
@@ -51,6 +52,14 @@ def close_warranty_job(job: str) -> str:
 			_("Set the finished goods store in Coach Works Settings first."), title=_("Settings missing")
 		)
 	company = settings.company or frappe.defaults.get_user_default("Company")
+	if not erpnext.is_perpetual_inventory_enabled(company):
+		# without it a Material Issue posts no accounting entry, so nothing would be written off
+		frappe.throw(
+			_("Turn on perpetual inventory for {0} so the warranty cost can be written off.").format(
+				frappe.bold(company)
+			),
+			title=_("Perpetual inventory off"),
+		)
 	builds = _finished_builds(job_doc, settings.fg_warehouse)
 
 	project = job_doc.project or ensure_project(job_doc.name)
@@ -106,35 +115,49 @@ def _finished_builds(job, fg_warehouse: str) -> list[tuple[str, float]]:
 			title=_("Work not finished"),
 		)
 
-	builds = []
-	for item_code in sorted({row.production_item for row in orders}):
-		if not is_build_item(job.name, item_code):
-			continue
-		qty = flt(
-			frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": fg_warehouse}, "actual_qty")
+	# everything of the job's builds in the store goes, also what a Closed Work Order left there
+	builds = [
+		(row.item_code, flt(row.actual_qty))
+		for row in frappe.get_all(
+			"Bin",
+			filters={
+				"warehouse": fg_warehouse,
+				"item_code": ["like", f"BW-{job.name}%"],
+				"actual_qty": [">", 0],
+			},
+			fields=["item_code", "actual_qty"],
+			order_by="item_code asc",
 		)
-		if qty <= 0:
+		if is_build_item(job.name, row.item_code)
+	]
+	built = {code for code, _qty in builds}
+	for item_code in sorted({row.production_item for row in orders}):
+		if is_build_item(job.name, item_code) and item_code not in built:
 			name = frappe.db.get_value("Item", item_code, "item_name") or item_code
 			frappe.throw(
 				_("{0} is not in {1}.").format(frappe.bold(name), frappe.bold(fg_warehouse)),
 				title=_("Not built"),
 			)
-		builds.append((item_code, qty))
 	if not builds:
 		frappe.throw(_("This job has nothing built to close."), title=_("Not built"))
 	return builds
 
 
-def disable_job_items(job: str) -> list[str]:
-	"""Disable the job's items (`BW-<job>`, `-A<n>` and the `-OP<n>` steps) that have no stock left."""
+def _job_items(job: str, disabled: int) -> list[str]:
+	"""The job's items (`BW-<job>`, `-A<n>` and the `-OP<n>` steps) with the given disabled flag."""
 	pattern = re.compile(re.escape(f"BW-{job}") + r"(-A\d+)?(-OP\d+)?")
-	codes = [
+	return [
 		code
 		for code in frappe.get_all(
-			"Item", filters={"name": ["like", f"BW-{job}%"], "disabled": 0}, pluck="name"
+			"Item", filters={"name": ["like", f"BW-{job}%"], "disabled": disabled}, pluck="name"
 		)
 		if pattern.fullmatch(code)
 	]
+
+
+def disable_job_items(job: str) -> list[str]:
+	"""Disable the job's items that have no stock left."""
+	codes = _job_items(job, 0)
 	disabled = []
 	for code in codes:
 		in_stock = frappe.get_all(
@@ -145,3 +168,34 @@ def disable_job_items(job: str) -> list[str]:
 		frappe.db.set_value("Item", code, "disabled", 1)
 		disabled.append(code)
 	return disabled
+
+
+def is_write_off(entry) -> bool:
+	"""A warranty write-off: a Material Issue of a Warranty Service job to the Warranty Expense account."""
+	if entry.purpose != "Material Issue" or not entry.get("coach_job"):
+		return False
+	if frappe.db.get_value("Coach Job", entry.coach_job, "job_type") != WARRANTY:
+		return False
+	account = frappe.db.get_single_value("Coach Works Settings", "warranty_expense_account")
+	return bool(account) and any(row.expense_account == account for row in entry.items)
+
+
+def before_write_off_cancel(entry) -> None:
+	"""The job's items are enabled again first, so the stock can come back into the store."""
+	if not is_write_off(entry):
+		return
+	if frappe.db.get_value("Coach Job", entry.coach_job, "stage") != DELIVERED_STAGE:
+		return
+	for code in _job_items(entry.coach_job, 1):
+		frappe.db.set_value("Item", code, "disabled", 0)
+
+
+def after_write_off_cancel(entry) -> None:
+	"""A cancelled write-off puts the Delivered warranty job back to Ready."""
+	if not is_write_off(entry):
+		return
+	job = frappe.get_doc("Coach Job", entry.coach_job)
+	if job.stage != DELIVERED_STAGE:
+		return
+	job.db_set("delivered_on", None, update_modified=False)
+	set_stage(job, READY_STAGE)

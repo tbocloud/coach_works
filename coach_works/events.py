@@ -324,6 +324,18 @@ def stock_entry_before_validate(doc, method=None):
 		complete_manufacture_rows(doc)
 
 
+def stock_entry_before_cancel(doc, method=None):
+	from coach_works.services.warranty import before_write_off_cancel
+
+	before_write_off_cancel(doc)
+
+
+def stock_entry_on_cancel(doc, method=None):
+	from coach_works.services.warranty import after_write_off_cancel
+
+	after_write_off_cancel(doc)
+
+
 def quality_inspection_before_validate(doc, method=None):
 	"""A job's inspection is marked by hand, so ERPNext does not work out the statuses itself."""
 	if doc.get("coach_job"):

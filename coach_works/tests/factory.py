@@ -380,3 +380,29 @@ def make_warranty_job(original, with_estimate: bool = True):
 		operations, materials = make_build_rows()
 		make_estimate(job.name, operations=operations, materials=materials)
 	return job
+
+
+def enable_perpetual_inventory(testcase, company: str = COMPANY) -> None:
+	"""Turn on perpetual inventory for `company` for one test (a warranty write-off needs its GL).
+
+	Call before any stock is received. The company's cached values and ERPNext's per-request flag
+	are cleared again after the test's rollback.
+	"""
+	accounts = {"enable_perpetual_inventory": 1}
+	for field, account_type in (
+		("default_inventory_account", "Stock"),
+		("stock_adjustment_account", "Stock Adjustment"),
+	):
+		if not frappe.db.get_value("Company", company, field):
+			accounts[field] = frappe.db.get_value(
+				"Account", {"company": company, "account_type": account_type, "is_group": 0}, "name"
+			)
+	frappe.db.set_value("Company", company, accounts)
+	_clear_perpetual_inventory_cache(company)
+	testcase.addCleanup(_clear_perpetual_inventory_cache, company)
+
+
+def _clear_perpetual_inventory_cache(company: str) -> None:
+	frappe.clear_document_cache("Company", company)
+	(getattr(frappe.local, "enable_perpetual_inventory", None) or {}).pop(company, None)
+	frappe.flags.warehouse_account_map = None

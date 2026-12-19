@@ -1,12 +1,15 @@
 import frappe
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.utils import get_stock_balance
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.services.delivery import deliver, make_invoice
+from coach_works.services.items import ensure_job_item
 from coach_works.services.quality import start_qc
 from coach_works.services.warranty import close_warranty_job
 from coach_works.setup import qc_templates
 from coach_works.tests.factory import (
+	enable_perpetual_inventory,
 	finish_job,
 	make_expense_account,
 	make_ordered_job,
@@ -19,6 +22,8 @@ FG_WAREHOUSE = "Finished Goods - _TC"
 
 class TestWarranty(ERPNextTestSuite):
 	def setUp(self):
+		# before any stock is received: the write-off is an accounting entry only with perpetual inventory
+		enable_perpetual_inventory(self)
 		setup_coach_settings()
 		self.expense_account = make_expense_account("_Test Coach Warranty Expense")
 		frappe.db.set_single_value("Coach Works Settings", "warranty_expense_account", self.expense_account)
@@ -146,3 +151,44 @@ class TestWarranty(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			close_warranty_job(self.original.name)
 		self.assertIn("not a warranty job", str(caught.exception))
+
+	def test_close_needs_perpetual_inventory(self):
+		self.to_ready()
+		frappe.db.set_value("Company", "_Test Company", "enable_perpetual_inventory", 0)
+		frappe.clear_document_cache("Company", "_Test Company")
+		frappe.local.enable_perpetual_inventory = {}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			close_warranty_job(self.job.name)
+		self.assertIn("Turn on perpetual inventory for", str(caught.exception))
+		self.assertEqual(self.stage(), "Ready")
+		self.assertEqual(get_stock_balance(self.fg, FG_WAREHOUSE), 1)
+
+	def test_leftover_build_stock_is_written_off(self):
+		self.to_ready()
+		# what a Closed additional Work Order left in the finished goods store
+		leftover = ensure_job_item(self.job.name, "-A1", self.job.title)
+		make_stock_entry(
+			item_code=leftover, qty=1, rate=500, to_warehouse=FG_WAREHOUSE, company="_Test Company"
+		)
+
+		entry = frappe.get_doc("Stock Entry", close_warranty_job(self.job.name))
+		self.assertEqual({row.item_code for row in entry.items}, {self.fg, leftover})
+		self.assertEqual(get_stock_balance(self.fg, FG_WAREHOUSE), 0)
+		self.assertEqual(get_stock_balance(leftover, FG_WAREHOUSE), 0)
+		self.assertEqual(frappe.db.get_value("Item", leftover, "disabled"), 1)
+
+	def test_cancelled_write_off_reopens_the_job(self):
+		self.to_ready()
+		entry = frappe.get_doc("Stock Entry", close_warranty_job(self.job.name))
+		self.assertEqual(self.stage(), "Delivered")
+		self.assertEqual(frappe.db.get_value("Item", self.fg, "disabled"), 1)
+
+		entry.cancel()
+		job = frappe.get_doc("Coach Job", self.job.name)
+		self.assertEqual(job.stage, "Ready")
+		self.assertFalse(job.delivered_on)
+		self.assertEqual(frappe.db.get_value("Item", self.fg, "disabled"), 0)
+		self.assertEqual(get_stock_balance(self.fg, FG_WAREHOUSE), 1)
+		# the PASS still stands, so the job can be closed again
+		self.assertTrue(close_warranty_job(self.job.name))
+		self.assertEqual(self.stage(), "Delivered")

@@ -62,6 +62,8 @@ doc_events = {
 	},
 	"Stock Entry": {
 		"before_validate": "coach_works.events.stock_entry_before_validate",
+		"before_cancel": "coach_works.events.stock_entry_before_cancel",
+		"on_cancel": "coach_works.events.stock_entry_on_cancel",
 	},
 	"Payment Entry": {
 		"on_submit": "coach_works.events.payment_entry_on_submit",

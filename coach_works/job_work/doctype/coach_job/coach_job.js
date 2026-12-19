@@ -59,7 +59,7 @@ Object.assign(coach_works.coach_job, {
 			action: (frm) => coach_works.coach_job.deliver(frm),
 			warranty: {
 				label: "Deliver",
-				show: () => frappe.model.can_create("Stock Entry"),
+				show: (frm) => frappe.model.can_create("Stock Entry") && !!(frm.perm[0] || {}).write,
 				action: (frm) => coach_works.coach_job.close_warranty_job(frm),
 			},
 		},
