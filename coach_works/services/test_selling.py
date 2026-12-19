@@ -172,6 +172,42 @@ class TestAcceptQuotation(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError):
 			reject_quotation(quotation.name, "  ")
 
+	def test_accept_again_after_the_order_is_cancelled(self):
+		first, first_quotation = submitted_quotation(self.job)
+		second, second_quotation = submitted_quotation(self.job)
+		so = frappe.get_doc("Sales Order", accept_quotation(second_quotation.name))
+		so.cancel()
+		self.assertFalse(frappe.db.get_value("Coach Job", self.job.name, "sales_order"))
+		for estimate in (first, second):
+			self.assertEqual(frappe.db.get_value("Build Estimate", estimate.name, "status"), "Quoted")
+		new_so = accept_quotation(first_quotation.name)
+		self.assertNotEqual(new_so, so.name)
+		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "sales_order"), new_so)
+
+	def test_invoice_from_order_keeps_the_job(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
+
+		_estimate, quotation = submitted_quotation(self.job)
+		so = accept_quotation(quotation.name)
+		invoice = make_sales_invoice(so)
+		self.assertFalse(invoice.coach_job)
+		invoice.insert()
+		self.assertEqual(invoice.coach_job, self.job.name)
+
+	def test_delivery_date_is_promised_date_unless_past(self):
+		from frappe.utils import add_days
+
+		future = add_days(nowdate(), 20)
+		job = make_coach_job(promised_date=future)
+		_estimate, quotation = submitted_quotation(job)
+		so = frappe.get_doc("Sales Order", accept_quotation(quotation.name))
+		self.assertEqual(str(so.delivery_date), future)
+
+		late = make_coach_job(promised_date=add_days(nowdate(), -5))
+		_estimate, quotation = submitted_quotation(late)
+		so = frappe.get_doc("Sales Order", accept_quotation(quotation.name))
+		self.assertEqual(str(so.delivery_date), add_days(nowdate(), 45))
+
 	def test_project_reused_for_same_vehicle(self):
 		vehicle = make_customer_vehicle(self.job.customer)
 		first = make_coach_job(customer=self.job.customer, customer_vehicle=vehicle)

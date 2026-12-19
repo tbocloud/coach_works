@@ -8,6 +8,7 @@ import frappe
 from frappe.query_builder.functions import Sum
 
 from coach_works.services.projects import ensure_project
+from coach_works.services.selling import reopen_estimates
 from coach_works.services.stage import advance_stage
 
 
@@ -27,6 +28,28 @@ def sales_order_on_submit(doc, method=None):
 	job.db_set(values, update_modified=False)
 	advance_stage(job, "Ordered")
 	update_job_money(job.name)
+
+
+def sales_order_on_cancel(doc, method=None):
+	"""The job is open for a new order again, and its estimates can be accepted again."""
+	if not doc.get("coach_job"):
+		return
+	if frappe.db.get_value("Coach Job", doc.coach_job, "sales_order") == doc.name:
+		frappe.db.set_value("Coach Job", doc.coach_job, "sales_order", None, update_modified=False)
+		reopen_estimates(doc)
+	update_job_money(doc.coach_job)
+
+
+def sales_invoice_before_validate(doc, method=None):
+	"""Invoices made from the order keep its job (the field is not copied when duplicating)."""
+	if doc.get("coach_job"):
+		return
+	for row in doc.get("items") or []:
+		if row.get("sales_order"):
+			job = frappe.db.get_value("Sales Order", row.sales_order, "coach_job")
+			if job:
+				doc.coach_job = job
+				return
 
 
 def payment_entry_on_submit(doc, method=None):

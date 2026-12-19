@@ -27,7 +27,11 @@ fixtures = [{"dt": "Role", "filters": [["role", "in", ROLES]]}]
 
 # Handlers live in coach_works/events.py; later tasks add more.
 doc_events = {
-	"Sales Order": {"on_submit": "coach_works.events.sales_order_on_submit"},
+	"Sales Order": {
+		"on_submit": "coach_works.events.sales_order_on_submit",
+		"on_cancel": "coach_works.events.sales_order_on_cancel",
+	},
+	"Sales Invoice": {"before_validate": "coach_works.events.sales_invoice_before_validate"},
 	"Payment Entry": {
 		"on_submit": "coach_works.events.payment_entry_on_submit",
 		"on_cancel": "coach_works.events.payment_entry_on_cancel",

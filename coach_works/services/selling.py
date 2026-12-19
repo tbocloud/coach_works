@@ -3,7 +3,7 @@
 import frappe
 from erpnext.selling.doctype.quotation.quotation import make_sales_order
 from frappe import _
-from frappe.utils import add_days, flt, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from coach_works.services.estimate import net_rate, require_body_work_line
 from coach_works.services.items import ensure_job_item
@@ -170,7 +170,7 @@ def accept_quotation(quotation: str) -> str:
 	so = make_sales_order(doc.name)
 	so.payment_terms_template = PAYMENT_TERMS_TEMPLATE
 	so.payment_schedule = []
-	so.delivery_date = job.promised_date or add_days(nowdate(), DEFAULT_DELIVERY_DAYS)
+	so.delivery_date = _delivery_date(job)
 	so.coach_job = job.name
 	for row in so.items:
 		row.delivery_date = so.delivery_date
@@ -182,9 +182,45 @@ def accept_quotation(quotation: str) -> str:
 	return so.name
 
 
+def _delivery_date(job):
+	"""The promised date, unless it is already past: then the usual build time from today."""
+	if job.promised_date and getdate(job.promised_date) >= getdate(nowdate()):
+		return job.promised_date
+	return add_days(nowdate(), DEFAULT_DELIVERY_DAYS)
+
+
+def reopen_estimates(sales_order) -> None:
+	"""A cancelled order puts its estimate, and the revisions it superseded, back to Quoted."""
+	estimates = {
+		frappe.db.get_value("Quotation", row.prevdoc_docname, "build_estimate")
+		for row in sales_order.items
+		if row.prevdoc_docname
+	}
+	for name in filter(None, estimates):
+		accepted = frappe.db.get_value(
+			"Build Estimate", name, ["coach_job", "estimate_type", "status"], as_dict=True
+		)
+		if not accepted or accepted.status != "Accepted":
+			continue
+		frappe.db.set_value(
+			"Build Estimate", name, {"status": "Quoted", "reject_reason": None}, update_modified=False
+		)
+		frappe.db.set_value(
+			"Build Estimate",
+			{
+				"coach_job": accepted.coach_job,
+				"estimate_type": accepted.estimate_type,
+				"status": "Rejected",
+				"reject_reason": SUPERSEDED_REASON,
+			},
+			{"status": "Quoted", "reject_reason": None},
+			update_modified=False,
+		)
+
+
 def _accept_additional(quotation, estimate, job) -> str:
 	"""Additional work gets its own order and Work Order: Task 13 fills this in."""
-	raise NotImplementedError("Accepting an Additional quotation is not built yet (Task 13)")
+	frappe.throw(_("Additional work cannot be accepted yet."), title=_("Not available"))
 
 
 def _reject_other_revisions(accepted) -> None:
