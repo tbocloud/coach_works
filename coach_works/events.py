@@ -121,7 +121,34 @@ def job_card_before_insert(doc, method=None):
 	doc.coach_job = order.coach_job
 	doc.project = doc.project or order.project
 	doc.coach_supervisor = frappe.db.get_value("Coach Job", order.coach_job, "supervisor")
-	if order.track_semi_finished_goods and doc.operation_id:
+	if not order.track_semi_finished_goods:
+		return
+	if doc.operation_id:
 		wip = frappe.db.get_value("Work Order Operation", doc.operation_id, "wip_warehouse")
 		if wip:
 			doc.wip_warehouse = wip
+	_skip_transfer_of_previous_output(doc)
+
+
+def _skip_transfer_of_previous_output(doc):
+	"""A card that only works on an earlier operation's output has nothing to move from the store.
+
+	That output is made straight into this operation's WIP, so the card skips the transfer and its
+	Manufacture entry takes the output from the WIP. Otherwise ERPNext refuses to submit the card
+	("Raw Materials Not Moved"), as nothing can ever be transferred for it.
+	"""
+	outputs = set(
+		frappe.get_all(
+			"Work Order Operation",
+			filters={
+				"parent": doc.work_order,
+				"parenttype": "Work Order",
+				"name": ["!=", doc.operation_id or ""],
+			},
+			pluck="finished_good",
+		)
+	)
+	outputs.discard(None)
+	if all(row.item_code in outputs for row in doc.get("items") or []):
+		doc.skip_material_transfer = 1
+		doc.backflush_from_wip_warehouse = 1

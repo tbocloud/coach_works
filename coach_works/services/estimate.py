@@ -46,12 +46,33 @@ def validate_lines(doc) -> None:
 			indicator="orange",
 		)
 
+	if doc.doctype == "Build Estimate" and (warning := first_operation_warning(doc)):
+		frappe.msgprint(warning, alert=True, indicator="orange")
+
 	if doc.doctype == "Build Estimate" and _missing_suppliers(doc):
 		frappe.msgprint(
 			_("Some subcontracted operations have no supplier yet. It is needed before work starts."),
 			alert=True,
 			indicator="orange",
 		)
+
+
+def first_operation_warning(doc) -> str | None:
+	"""A message when the first operation has no materials: work cannot start from such an estimate.
+
+	ERPNext 16 needs the first step of a tracked build to use materials. Materials with no
+	operation count for the first operation (Start Work puts them there).
+	"""
+	operations = sorted(doc.get("operations") or [], key=lambda r: r.idx)
+	if not operations or not operations[0].operation:
+		return None
+	first = operations[0].operation
+	for row in doc.get("materials") or []:
+		if row.item_code and flt(row.qty) > 0 and (row.operation or first) == first:
+			return None
+	return _(
+		"The first job, {0}, has no materials. Add its materials in the estimate, or move a job that uses materials to the top."
+	).format(first)
 
 
 def _missing_suppliers(doc) -> list:

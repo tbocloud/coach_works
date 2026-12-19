@@ -11,7 +11,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from coach_works.services import subcontract
-from coach_works.services.estimate import require_subcontract_suppliers
+from coach_works.services.estimate import first_operation_warning, require_subcontract_suppliers
 from coach_works.services.items import ensure_job_item
 from coach_works.services.projects import ensure_project
 from coach_works.services.selling import _build_item as build_item
@@ -34,7 +34,7 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 	job_doc.check_permission("read")
 	doc = _estimate_for(job_doc, estimate)
 	show_rates = _can_read_costs()
-	return [
+	rows = [
 		{
 			"idx": op.idx,
 			"operation": op.operation,
@@ -46,6 +46,9 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 		}
 		for op in sorted(doc.operations, key=lambda row: row.idx)
 	]
+	# the dialog shows this above the table: Start would be refused
+	rows[0]["warning"] = first_operation_warning(doc)
+	return rows
 
 
 @frappe.whitelist()
@@ -123,7 +126,9 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 	"""
 	job_doc = frappe.get_doc("Coach Job", job)
 	job_doc.check_permission("write")
-	frappe.has_permission("Work Order", "create", throw=True)
+	# a plain refusal before anything is built: Start Work makes all of these
+	for doctype in ("Work Order", "Job Card", "Stock Entry"):
+		frappe.has_permission(doctype, "create", throw=True)
 	# a second click waits here until the first one has finished, then sees its Work Order
 	frappe.db.get_value("Coach Job", job_doc.name, "name", for_update=True)
 
@@ -148,7 +153,7 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 		job_doc.db_set("project", project, update_modified=False)
 
 	_add_materials(doc, steps)
-	_set_outputs(job_doc, fg, steps)
+	_set_outputs(doc, job_doc, fg, steps)
 	bom = _make_main_bom(fg, steps, company, project, store, fg_warehouse)
 	work_order = _make_work_order(job_doc, fg, bom, company, project, store, fg_warehouse, steps)
 
@@ -176,6 +181,8 @@ def _refuse_open_work_order(fg: str) -> None:
 		"Work Order",
 		{"production_item": fg, "docstatus": ["<", 2], "status": ["not in", ["Closed", "Cancelled"]]},
 		"name",
+		# a locking read: a second request waits for the first one's Work Order and then sees it
+		for_update=True,
 	)
 	if open_order:
 		frappe.throw(
@@ -276,7 +283,7 @@ def _add_materials(doc, steps: list[Step]) -> None:
 		)
 
 
-def _set_outputs(job, fg: str, steps: list[Step]) -> None:
+def _set_outputs(doc, job, fg: str, steps: list[Step]) -> None:
 	"""Every step but the last makes its own item; the last one makes the finished good."""
 	prefix = f"BW-{job.name}"
 	if not fg.startswith(prefix):
@@ -300,9 +307,8 @@ def _set_outputs(job, fg: str, steps: list[Step]) -> None:
 			)
 		if not step.inputs:
 			frappe.throw(
-				_(
-					"The first operation {0} has no materials. Add at least one material for it in the estimate."
-				).format(frappe.bold(step.operation)),
+				first_operation_warning(doc)
+				or _("The first job, {0}, has no materials.").format(step.operation),
 				title=_("Materials missing"),
 			)
 		previous = step
@@ -424,7 +430,7 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	from erpnext.manufacturing.doctype.job_card.job_card import make_stock_entry
 
 	jc = frappe.get_doc("Job Card", job_card)
-	jc.check_permission("read")
+	jc.check_permission("write")
 	frappe.has_permission("Stock Entry", "create", throw=True)
 	store = store or frappe.db.get_single_value("Coach Works Settings", "default_store")
 	if not store:

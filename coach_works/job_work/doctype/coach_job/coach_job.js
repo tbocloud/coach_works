@@ -119,7 +119,7 @@ Object.assign(coach_works.coach_job, {
 				{
 					fieldtype: "HTML",
 					fieldname: "help",
-					options: `<p>${__("Check where each job will be done, then press Start.")}</p>`,
+					options: coach_works.coach_job.start_help(plan),
 				},
 				{
 					fieldtype: "Table",
@@ -209,6 +209,15 @@ Object.assign(coach_works.coach_job, {
 			},
 		});
 		dialog.show();
+	},
+
+	start_help(plan) {
+		const warning = plan.length && plan[0].warning;
+		let html = `<p>${__("Check where each job will be done, then press Start.")}</p>`;
+		if (warning) {
+			html += `<p class="text-warning">${frappe.utils.escape_html(warning)}</p>`;
+		}
+		return html;
 	},
 
 	async fill_wip(dialog, row) {

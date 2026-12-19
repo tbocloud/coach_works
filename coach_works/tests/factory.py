@@ -203,8 +203,10 @@ def make_build_rows(material_qty: float = 2, stock_qty: float = 10) -> tuple[lis
 	return operations, materials
 
 
-def make_ordered_job(job=None, **job_kwargs):
+def make_ordered_job(job=None, without_materials: tuple = (), **job_kwargs):
 	"""The full chain to an order: job, estimate with BUILD_OPERATIONS, submitted Quotation, accepted.
+
+	Operations named in `without_materials` get no material rows.
 
 	Returns (job, estimate, sales_order name), all reloaded.
 	"""
@@ -212,6 +214,7 @@ def make_ordered_job(job=None, **job_kwargs):
 
 	job = job or make_coach_job(**job_kwargs)
 	operations, materials = make_build_rows()
+	materials = [row for row in materials if row["operation"] not in without_materials]
 	estimate = make_estimate(job.name, operations=operations, materials=materials)
 	quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
 	quotation.submit()
