@@ -139,3 +139,20 @@ def make_coach_job(do_not_save: bool = False, **kwargs):
 	values.update(kwargs)
 	doc = frappe.get_doc(values)
 	return doc if do_not_save else doc.insert()
+
+
+def make_estimate(job: str, quote_lines: list | None = None, **kwargs):
+	"""A Build Estimate for `job`. Default: one body-work line of 59000 that includes GST."""
+	if quote_lines is None:
+		quote_lines = [
+			{
+				"description": "Food truck body",
+				"qty": 1,
+				"rate": 59000,
+				"price_includes_gst": 1,
+				"is_body_work": 1,
+			}
+		]
+	values = {"doctype": "Build Estimate", "coach_job": job, "quote_lines": quote_lines}
+	values.update(kwargs)
+	return frappe.get_doc(values).insert()
