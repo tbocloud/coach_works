@@ -9,5 +9,5 @@ def execute():
 		frappe.db.set_value("Work Stage", "Quoted", "stage_name", "Quoted")
 
 	# a build should not start before the customer has agreed a price
-	if frappe.db.exists("Work Stage", "Build"):
+	if frappe.db.exists("Work Stage", "Build") and frappe.db.has_column("Work Stage", "requires_quotation"):
 		frappe.db.set_value("Work Stage", "Build", "requires_quotation", 1)

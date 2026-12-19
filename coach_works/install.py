@@ -1,4 +1,4 @@
-"""Defaults a fresh site needs: work stages, vehicle types and settings.
+"""Defaults a fresh site needs: roles, custom fields, work stages, vehicle types and settings.
 
 Everything here only fills what is missing, so a site's own edits are never overwritten.
 """
@@ -7,17 +7,30 @@ import os
 
 import frappe
 
-# (stage, colour, job status, needs an accepted quotation)
+from coach_works.setup import custom_fields
+from coach_works.setup.roles import sync_roles
+
+# (stage, colour, job status)
 STAGES = [
-	("Enquiry", "#868e96", "Open", 0),
-	("Quoted", "#7c3aed", "Open", 0),
-	("Approved", "#2490ef", "Open", 0),
-	("Build", "#f59f00", "Open", 1),
-	("Paint / Finishing", "#e8590c", "Open", 0),
-	("Ready", "#0ca678", "Open", 0),
-	("Delivered", "#495057", "Closed", 0),
-	("Cancelled", "#c92a2a", "Cancelled", 0),
+	("Enquiry", "#868e96", "Open"),
+	("Estimating", "#adb5bd", "Open"),
+	("Quoted", "#7c3aed", "Open"),
+	("Ordered", "#2490ef", "Open"),
+	("In Work", "#f59f00", "Open"),
+	("Quality Check", "#e8590c", "Open"),
+	("Ready", "#0ca678", "Open"),
+	("Delivered", "#495057", "Closed"),
+	("Cancelled", "#c92a2a", "Cancelled"),
 ]
+
+PAYMENT_TERMS_TEMPLATE = "Coach Works 60-20-20"
+# (term, share of the total, days after the invoice date). Delivery is due at the end of the build.
+PAYMENT_TERMS = [
+	("Coach Works Advance", 60, 0),
+	("Coach Works Equipment", 20, 20),
+	("Coach Works Delivery", 20, 60),
+]
+BUILD_ITEM_GROUP = "Coach Works Build"
 
 VEHICLE_TYPES = [
 	"Food Truck",
@@ -35,8 +48,12 @@ def after_install():
 
 def after_migrate():
 	sync_module_def()
+	sync_roles()
+	custom_fields.apply()
 	sync_work_stages()
 	sync_vehicle_types()
+	sync_item_group()
+	sync_payment_terms()
 	sync_settings()
 
 
@@ -48,7 +65,7 @@ def sync_module_def():
 
 
 def sync_work_stages():
-	for idx, (stage, color, status, needs_quote) in enumerate(STAGES, start=1):
+	for idx, (stage, color, status) in enumerate(STAGES, start=1):
 		if frappe.db.exists("Work Stage", stage):
 			continue
 		frappe.get_doc(
@@ -57,7 +74,6 @@ def sync_work_stages():
 				"stage_name": stage,
 				"color": color,
 				"job_status": status,
-				"requires_quotation": needs_quote,
 				"sequence": idx * 10,
 			}
 		).insert(ignore_permissions=True, ignore_if_duplicate=True)
@@ -71,18 +87,53 @@ def sync_vehicle_types():
 			)
 
 
-def sync_settings():
-	settings = frappe.get_single("Coach Work Settings")
-	changed = False
-	if not settings.company:
-		settings.company = frappe.defaults.get_global_default("company") or frappe.db.get_value(
-			"Company", {}, "name"
+def sync_item_group():
+	if not frappe.db.exists("Item Group", BUILD_ITEM_GROUP):
+		frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": BUILD_ITEM_GROUP,
+				"parent_item_group": "All Item Groups",
+				"is_group": 0,
+			}
+		).insert(ignore_permissions=True, ignore_if_duplicate=True)
+
+
+def sync_payment_terms():
+	for term, portion, days in PAYMENT_TERMS:
+		if not frappe.db.exists("Payment Term", term):
+			frappe.get_doc(
+				{
+					"doctype": "Payment Term",
+					"payment_term_name": term,
+					"invoice_portion": portion,
+					"due_date_based_on": "Day(s) after invoice date",
+					"credit_days": days,
+				}
+			).insert(ignore_permissions=True, ignore_if_duplicate=True)
+	if frappe.db.exists("Payment Terms Template", PAYMENT_TERMS_TEMPLATE):
+		return
+	template = frappe.get_doc({"doctype": "Payment Terms Template", "template_name": PAYMENT_TERMS_TEMPLATE})
+	for term, portion, days in PAYMENT_TERMS:
+		template.append(
+			"terms",
+			{
+				"payment_term": term,
+				"invoice_portion": portion,
+				"due_date_based_on": "Day(s) after invoice date",
+				"credit_days": days,
+			},
 		)
-		changed = bool(settings.company)
-	if not settings.default_stage and frappe.db.exists("Work Stage", "Enquiry"):
-		settings.default_stage = "Enquiry"
-		changed = True
-	if changed:
-		settings.flags.ignore_mandatory = True
+	template.insert(ignore_permissions=True, ignore_if_duplicate=True)
+
+
+def sync_settings():
+	settings = frappe.get_single("Coach Works Settings")
+	if settings.company:
+		return
+	settings.company = frappe.defaults.get_global_default("company") or frappe.db.get_value(
+		"Company", {}, "name"
+	)
+	if settings.company:
 		settings.flags.ignore_permissions = True
 		settings.save()

@@ -1,7 +1,5 @@
 import frappe
 
-from coach_works.job_work.doctype.coach_work_vehicle.coach_work_vehicle import vehicle_title
-
 
 def execute():
 	"""Vehicles are now shown by registration (or chassis) number: fill the new title field.
@@ -9,6 +7,8 @@ def execute():
 	The old free-text "Owner Name" became `customer_name`, fetched from the customer; vehicles
 	with no customer keep the old text there so nothing typed in is lost.
 	"""
+	if not frappe.db.table_exists("Coach Work Vehicle"):
+		return  # v1 DocTypes are gone (see v2_0.remove_v1)
 	has_owner_name = frappe.db.has_column("Coach Work Vehicle", "owner_name")
 	fields = ["name", "registration_no", "chassis_no", "make_model", "customer"]
 	if has_owner_name:
@@ -42,3 +42,8 @@ def execute():
 		set job.supervisor_name = e.employee_name
 		where ifnull(job.supervisor_name, '') = ''"""
 	)
+
+
+def vehicle_title(doc):
+	"""How a vehicle is shown: its registration, else its chassis, else its model."""
+	return doc.get("registration_no") or doc.get("chassis_no") or doc.get("make_model") or doc.get("name")

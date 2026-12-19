@@ -1,0 +1,69 @@
+import frappe
+
+from coach_works.setup.roles import sync_roles
+
+# children first, so no child row is left without its parent's DocType
+V1_DOCTYPES = [
+	"Job Work Charge",
+	"Job Work Stage Log",
+	"Coach Work Order",
+	"Coach Work Vehicle",
+	"Coach Work Settings",
+]
+V1_REPORTS = ["Jobs In Progress", "Jobs Ready for Delivery", "Vehicle Job History"]
+# old role -> the role its holders get now
+V1_ROLES = {"Job Work Manager": "Coach Manager", "Job Work User": "Coach Office"}
+
+
+def execute():
+	"""Remove the v1 DocTypes, reports, custom fields and roles. Safe to run twice."""
+	remove_reports()
+	remove_doctypes()
+	remove_custom_fields()
+	move_roles()
+
+
+def remove_reports():
+	for report in V1_REPORTS:
+		if frappe.db.exists("Report", report):
+			frappe.delete_doc("Report", report, force=True, ignore_permissions=True)
+
+
+def remove_doctypes():
+	for doctype in V1_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		# the controllers are gone from disk, so rows are deleted directly, not through the documents
+		if frappe.db.table_exists(doctype):
+			frappe.db.delete(doctype)
+		frappe.db.delete("Singles", {"doctype": doctype})
+		frappe.db.delete("Version", {"ref_doctype": doctype})
+		frappe.db.delete("Comment", {"reference_doctype": doctype})
+		frappe.db.delete("DocShare", {"share_doctype": doctype})
+		frappe.delete_doc("DocType", doctype, force=True, ignore_permissions=True)
+
+
+def remove_custom_fields():
+	for name in frappe.get_all("Custom Field", filters={"fieldname": "coach_work_order"}, pluck="name"):
+		frappe.delete_doc("Custom Field", name, force=True, ignore_permissions=True)
+
+
+def move_roles():
+	sync_roles()
+	for old, new in V1_ROLES.items():
+		if not frappe.db.exists("Role", old):
+			continue
+		for user in frappe.get_all("Has Role", filters={"role": old, "parenttype": "User"}, pluck="parent"):
+			if frappe.db.exists("Has Role", {"parent": user, "parenttype": "User", "role": new}):
+				continue
+			frappe.get_doc(
+				{
+					"doctype": "Has Role",
+					"parent": user,
+					"parenttype": "User",
+					"parentfield": "roles",
+					"role": new,
+				}
+			).insert(ignore_permissions=True)
+		frappe.db.delete("Has Role", {"role": old})
+		frappe.delete_doc("Role", old, force=True, ignore_permissions=True)

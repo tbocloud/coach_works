@@ -5,14 +5,6 @@ import json
 import os
 import re
 
-RENAMED = {"Vehicle": "Coach Work Vehicle"}
-
-
-def doctype_name(label):
-	"""Real DocType name for a sidebar label; these DocTypes are spaced, not squashed."""
-	return RENAMED.get(label, label)
-
-
 SPEC = {
 	"app": "coach_works",
 	"app_title": "Coach Works",
@@ -29,22 +21,10 @@ SPEC = {
 			"icon": "truck",
 			"items": [
 				("page", "Dashboard", "coach-works-dashboard", "layout-dashboard"),
-				("doctype", "Jobs", "Coach Work Order", "clipboard-list"),
 				("doctype", "Quotations", "Quotation", "file-text"),
-				("doctype", "Vehicles", doctype_name("Vehicle"), "truck"),
 				("doctype", "Customers", "Customer", "users"),
 				("doctype", "Invoices", "Sales Invoice", "receipt"),
 				("doctype", "Payments", "Payment Entry", "wallet"),
-				(
-					"section",
-					"Reports",
-					"chart-column",
-					[
-						("report", "Jobs In Progress", "Jobs In Progress"),
-						("report", "Ready for Delivery", "Jobs Ready for Delivery"),
-						("report", "Vehicle History", "Vehicle Job History"),
-					],
-				),
 				(
 					"section",
 					"Setup",
@@ -52,8 +32,8 @@ SPEC = {
 					[
 						("doctype", "Work Stages", "Work Stage"),
 						("doctype", "Vehicle Types", "Vehicle Type"),
-						("doctype", "Items & Services", "Item"),
-						("doctype", "Settings", "Coach Work Settings"),
+						("doctype", "Items", "Item"),
+						("doctype", "Settings", "Coach Works Settings"),
 					],
 				),
 			],

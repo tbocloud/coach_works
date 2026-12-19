@@ -1,6 +1,5 @@
-import frappe
 from frappe.model.document import Document
 
 
-class JobWorkCharge(Document):
+class CoachWorksSettings(Document):
 	pass

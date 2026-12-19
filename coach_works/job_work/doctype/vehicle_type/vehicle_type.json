@@ -51,7 +51,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Job Work Manager",
+   "role": "Coach Manager",
    "share": 1,
    "write": 1
   },
@@ -61,8 +61,12 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Job Work User",
+   "role": "Coach Office",
    "share": 1
+  },
+  {
+   "read": 1,
+   "role": "Coach Supervisor"
   }
  ],
  "quick_entry": 1,

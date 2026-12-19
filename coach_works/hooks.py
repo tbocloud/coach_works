@@ -1,3 +1,5 @@
+from coach_works.setup.roles import ROLES
+
 app_name = "coach_works"
 app_title = "Coach Works"
 app_publisher = "TBO Cloud"
@@ -19,26 +21,7 @@ add_to_apps_screen = [
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 
-fixtures = [
-	{"dt": "Role", "filters": [["role", "in", ["Job Work Manager", "Job Work User"]]]},
-	{
-		"dt": "Custom Field",
-		"filters": [
-			["dt", "in", ["Sales Invoice", "Quotation"]],
-			["fieldname", "=", "coach_work_order"],
-		],
-	},
-]
+fixtures = [{"dt": "Role", "filters": [["role", "in", ROLES]]}]
 
-doctype_js = {"Quotation": "public/js/quotation.js"}
-
-doc_events = {
-	"Quotation": {
-		"on_submit": "coach_works.events.quotation_on_submit",
-		"on_cancel": "coach_works.events.quotation_on_cancel",
-	},
-	"Sales Invoice": {
-		"on_submit": "coach_works.events.sales_invoice_on_submit",
-		"on_cancel": "coach_works.events.sales_invoice_on_cancel",
-	},
-}
+# Document event handlers for standard DocTypes are added to coach_works/events.py by later tasks.
+doc_events = {}

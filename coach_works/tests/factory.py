@@ -1,4 +1,8 @@
-"""Shared builders for Coach Works tests. Every function is safe to call twice."""
+"""Shared builders for Coach Works tests.
+
+The make_* builders for masters (workstation, operation, customer, item) reuse a record that
+exists. `make_stock_item` posts a new stock receipt on every call when `qty` is given.
+"""
 
 import frappe
 from frappe import _
@@ -72,5 +76,21 @@ def make_customer(name: str = "_Test Coach Customer") -> str:
 
 
 def setup_coach_settings():
-	"""Fill Coach Works Settings for _Test Company. Implemented in Task 2."""
-	raise NotImplementedError
+	"""Fill Coach Works Settings for _Test Company. Safe to call twice."""
+	expense_account = frappe.db.get_value(
+		"Account",
+		{"company": COMPANY, "root_type": "Expense", "is_group": 0},
+		"name",
+		order_by="name asc",
+	)
+	settings = frappe.get_single("Coach Works Settings")
+	settings.update(
+		{
+			"company": COMPANY,
+			"default_store": "Stores - _TC",
+			"fg_warehouse": "Finished Goods - _TC",
+			"warranty_expense_account": expense_account,
+		}
+	)
+	settings.save(ignore_permissions=True)
+	return settings
