@@ -4,6 +4,7 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.services.selling import accept_quotation, make_quotation, reject_quotation
 from coach_works.tests.factory import (
+	make_advance,
 	make_coach_job,
 	make_customer_vehicle,
 	make_estimate,
@@ -242,16 +243,3 @@ class TestAcceptQuotation(ERPNextTestSuite):
 		job.reload()
 		self.assertEqual(job.advance_received, 0)
 		self.assertAlmostEqual(job.balance_due, total, 2)
-
-
-def make_advance(sales_order, amount):
-	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
-
-	pe = get_payment_entry(
-		"Sales Order", sales_order.name, party_amount=amount, bank_account="_Test Bank - _TC"
-	)
-	pe.reference_no = "ADV-1"
-	pe.reference_date = nowdate()
-	pe.insert()
-	pe.submit()
-	return pe

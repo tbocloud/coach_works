@@ -326,3 +326,17 @@ def finish_job(job: str, workers: dict | None = None, store: str = "Stores - _TC
 		doc.save()
 		finish_operation(card)
 	return work_order
+
+
+def make_advance(sales_order, amount):
+	"""A submitted Payment Entry of `amount` against the Sales Order (an advance)."""
+	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+	pe = get_payment_entry(
+		"Sales Order", sales_order.name, party_amount=amount, bank_account="_Test Bank - _TC"
+	)
+	pe.reference_no = "ADV-1"
+	pe.reference_date = nowdate()
+	pe.insert()
+	pe.submit()
+	return pe
