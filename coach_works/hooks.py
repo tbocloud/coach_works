@@ -31,7 +31,7 @@ extend_doctype_class = {
 	"Work Order": ["coach_works.overrides.manufacturing.CoachWorkOrder"],
 }
 
-# Cockpit dashboards on top of the ERPNext and GST workspaces (see coach_works/dashboards/cockpit.py)
+# Cockpit dashboards on top of the ERPNext, GST and HR workspaces (see coach_works/dashboards/cockpit.py)
 app_include_css = ["coach_works_cockpit.bundle.css"]
 extend_bootinfo = "coach_works.dashboards.cockpit.extend_bootinfo"
 override_whitelisted_methods = {
