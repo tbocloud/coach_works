@@ -116,7 +116,7 @@ class TestProviders(ERPNextTestSuite):
 
 	def test_provider_without_key_is_skipped(self):
 		settings = frappe.get_doc("Coach Works AI Settings")
-		settings.providers[0].chat_model = ""
+		settings.providers[0].api_key = ""
 		settings.save()
 		self.assertEqual([p.name for p in providers.get_providers()], ["backup"])
 
