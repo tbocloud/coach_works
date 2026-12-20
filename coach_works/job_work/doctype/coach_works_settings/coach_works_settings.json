@@ -16,13 +16,16 @@
   "warranty_months",
   "warranty_expense_account",
   "column_break_2",
-  "overhead_percent"
+  "overhead_percent",
+  "companies_section",
+  "company_stores",
+  "work_stores"
  ],
  "fields": [
   {
    "fieldname": "company",
    "fieldtype": "Link",
-   "label": "Company",
+   "label": "Default Company",
    "options": "Company"
   },
   {
@@ -96,12 +99,31 @@
    "fieldname": "overhead_percent",
    "fieldtype": "Percent",
    "label": "Overhead %"
+  },
+  {
+   "fieldname": "companies_section",
+   "fieldtype": "Section Break",
+   "label": "Companies"
+  },
+  {
+   "description": "Stores and accounts for each company. A company with no row uses the fields above if it is the Default Company.",
+   "fieldname": "company_stores",
+   "fieldtype": "Table",
+   "label": "Company Stores",
+   "options": "Coach Works Company"
+  },
+  {
+   "description": "The WIP warehouse of a workstation for a company, when it differs from the workstation's own warehouse.",
+   "fieldname": "work_stores",
+   "fieldtype": "Table",
+   "label": "Work Stores",
+   "options": "Coach Works Work Store"
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-19 20:00:00.000000",
+ "modified": "2026-12-20 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Coach Works Settings",
