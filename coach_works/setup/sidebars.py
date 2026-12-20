@@ -33,8 +33,12 @@ def apply():
 			frappe.log_error(title=f"Sidebar {fname} not written")
 
 
+def installed(app: str) -> bool:
+	return app in frappe.get_installed_apps()
+
+
 def needed(doc: dict, app: str, module_folder: str) -> bool:
-	if app not in frappe.get_installed_apps():
+	if not installed(app):
 		return False
 	slug = frappe.scrub(doc["name"])
 	shipped = os.path.join(frappe.get_app_path(app, module_folder), "sidebar", slug, f"{slug}.json")

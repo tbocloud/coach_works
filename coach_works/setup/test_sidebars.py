@@ -46,11 +46,11 @@ class TestSidebars(ERPNextTestSuite):
 		self.assertEqual(labels, ["Coach Jobs"])
 
 	def test_not_needed_without_the_app(self):
-		with patch.object(frappe, "get_installed_apps", return_value=["frappe", "erpnext"]):
+		with patch.object(sidebars, "installed", return_value=False):
 			self.assertFalse(sidebars.needed(sample(), "india_compliance", "gst_india"))
 
 	def test_not_needed_once_standard(self):
 		sidebars.write(sample())
 		frappe.db.set_value("Sidebar", NAME, "standard", 1)
-		with patch.object(frappe, "get_installed_apps", return_value=["coach_works"]):
+		with patch.object(sidebars, "installed", return_value=True):
 			self.assertFalse(sidebars.needed(sample(), "coach_works", "job_work"))
