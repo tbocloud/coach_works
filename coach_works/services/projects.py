@@ -32,7 +32,7 @@ def ensure_project(job: str) -> str:
 		{
 			"doctype": "Project",
 			"project_name": doc.title or doc.name,
-			"company": frappe.db.get_single_value("Coach Works Settings", "company"),
+			"company": doc.company,
 			"customer": doc.customer,
 			"coach_job": doc.name,
 		}

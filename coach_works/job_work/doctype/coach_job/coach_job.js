@@ -245,7 +245,10 @@ Object.assign(coach_works.coach_job, {
 				args: { job: frm.doc.name, estimate },
 				freeze: true,
 			}),
-			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
+			frappe.call({
+				method: `${this.PRODUCTION_METHODS}.get_stores`,
+				args: { job: frm.doc.name },
+			}),
 		]).then((replies) => replies.map((r) => r.message));
 
 		const dialog = new frappe.ui.Dialog({
@@ -354,7 +357,10 @@ Object.assign(coach_works.coach_job, {
 				args: { job: frm.doc.name },
 				freeze: true,
 			}),
-			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
+			frappe.call({
+				method: `${this.PRODUCTION_METHODS}.get_stores`,
+				args: { job: frm.doc.name },
+			}),
 		]).then((replies) => replies.map((r) => r.message));
 
 		if (!plan.length) {

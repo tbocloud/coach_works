@@ -94,7 +94,10 @@ Object.assign(coach_works.job_card, {
 
 	async issue(frm, rows) {
 		if (frm.is_dirty()) await frm.save();
-		const { message: stores } = await frappe.call({ method: `${this.METHODS}.get_stores` });
+		const { message: stores } = await frappe.call({
+			method: `${this.METHODS}.get_stores`,
+			args: { job: frm.doc.coach_job },
+		});
 		const dialog = new frappe.ui.Dialog({
 			title: __("Issue Materials"),
 			fields: [

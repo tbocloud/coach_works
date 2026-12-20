@@ -16,12 +16,10 @@ def get_company_settings(company: str) -> frappe._dict:
 			default_store=row.default_store,
 			fg_warehouse=row.fg_warehouse,
 			warranty_expense_account=row.warranty_expense_account,
-			stores=[row.default_store] if row.default_store else [],
+			stores=_stores_of(company, row.default_store, settings.store_warehouses),
 		)
 	if company and company == settings.company:
-		stores = [r.warehouse for r in settings.store_warehouses]
-		if settings.default_store and settings.default_store not in stores:
-			stores.append(settings.default_store)
+		stores = _stores_of(company, settings.default_store, settings.store_warehouses)
 		return frappe._dict(
 			company=company,
 			default_store=settings.default_store,
@@ -30,6 +28,15 @@ def get_company_settings(company: str) -> frappe._dict:
 			stores=stores,
 		)
 	frappe.throw(_("Set the stores for {0} in Coach Works Settings.").format(company))
+
+
+def _stores_of(company: str, default_store: str | None, rows) -> list[str]:
+	"""`default_store` first, then the store warehouses that belong to `company`, without duplicates."""
+	names = [r.warehouse for r in rows if r.warehouse]
+	own = set(frappe.get_all("Warehouse", filters={"name": ["in", names], "company": company}, pluck="name"))
+	stores = [default_store] if default_store else []
+	stores += [name for name in names if name in own and name not in stores]
+	return stores
 
 
 def wip_for(company: str, workstation: str | None) -> str | None:

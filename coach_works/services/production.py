@@ -13,6 +13,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_datetime, now_datetime
 
 from coach_works.services import subcontract
+from coach_works.services.company import get_company_settings, job_company, wip_for
 from coach_works.services.estimate import first_operation_warning, require_subcontract_suppliers
 from coach_works.services.items import ensure_job_item
 from coach_works.services.projects import ensure_project
@@ -50,7 +51,7 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 			"idx": op.idx,
 			"operation": op.operation,
 			"workstation": op.workstation,
-			"wip_warehouse": _workstation_wip(op.workstation),
+			"wip_warehouse": wip_for(job_doc.company, op.workstation),
 			"execution": op.execution or IN_HOUSE,
 			"supplier": op.supplier,
 			"subcontract_rate": flt(op.subcontract_rate) if show_rates else None,
@@ -63,23 +64,18 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 
 
 @frappe.whitelist()
-def get_stores() -> dict:
-	"""The stores the dialog offers, and the default one."""
+def get_stores(job: str | None = None) -> dict:
+	"""The stores the dialog offers, and the default one: those of the job's company, else the Default Company."""
 	frappe.has_permission("Coach Job", "read", throw=True)
-	settings = frappe.get_single("Coach Works Settings")
-	stores = [settings.default_store] if settings.default_store else []
-	for row in settings.get("store_warehouses") or []:
-		if row.warehouse and row.warehouse not in stores:
-			stores.append(row.warehouse)
-	return {"default": settings.default_store, "stores": stores}
+	company = job_company(job) if job else frappe.db.get_single_value("Coach Works Settings", "company")
+	if not company:
+		return {"default": None, "stores": []}
+	settings = get_company_settings(company)
+	return {"default": settings.default_store, "stores": settings.stores}
 
 
 def _can_read_costs() -> bool:
 	return 1 in frappe.get_meta("Build Estimate").get_permlevel_access("read")
-
-
-def _workstation_wip(workstation: str | None) -> str | None:
-	return frappe.db.get_value("Workstation", workstation, "warehouse") if workstation else None
 
 
 def _estimate_for(job, estimate: str | None = None):
@@ -150,13 +146,13 @@ def start_work(job: str, plan: str | list, store: str, estimate: str | None = No
 	if doc.fg_item:
 		_refuse_open_work_order(doc.fg_item)
 
-	steps = _apply_plan(doc, frappe.parse_json(plan) if isinstance(plan, str) else plan or [])
+	company = job_doc.company
+	steps = _apply_plan(doc, frappe.parse_json(plan) if isinstance(plan, str) else plan or [], company)
 	require_subcontract_suppliers(doc)
 	if any(step.execution == SUBCONTRACT for step in steps):
 		subcontract.require_bom_backflush()
 
-	settings = frappe.get_single("Coach Works Settings")
-	company = settings.company or frappe.defaults.get_user_default("Company")
+	settings = get_company_settings(company)
 	store = _check_warehouse(store or settings.default_store, company, _("the store"))
 	fg_warehouse = _check_warehouse(settings.fg_warehouse, company, _("the finished goods store"))
 	for step in steps:
@@ -288,7 +284,7 @@ class Step(frappe._dict):
 		}
 
 
-def _apply_plan(doc, plan: list) -> list[Step]:
+def _apply_plan(doc, plan: list, company: str) -> list[Step]:
 	"""Put the dialog's choices on the estimate's operation rows (in memory only) and return the steps."""
 	rows = {cint(row.get("idx")): row for row in plan if row}
 	may_set_rate = _can_read_costs()
@@ -314,7 +310,9 @@ def _apply_plan(doc, plan: list) -> list[Step]:
 				_("Row {0}: choose where {1} will be done").format(op.idx, frappe.bold(op.operation)),
 				title=_("Workstation missing"),
 			)
-		wip = row.get("wip_warehouse") or _workstation_wip(op.workstation)
+		# refuses a workstation that has no work store for this company, before anything is made
+		wip = wip_for(company, op.workstation)
+		wip = row.get("wip_warehouse") or wip
 		if not wip:
 			frappe.throw(
 				_("Row {0}: choose the work store for {1}").format(op.idx, frappe.bold(op.operation)),
@@ -606,7 +604,7 @@ def issue_materials(job_card: str, store: str | None = None, rows: str | list | 
 	frappe.has_permission("Stock Entry", "create", throw=True)
 	_refuse_finished(jc)
 	store = _check_warehouse(
-		store or frappe.db.get_single_value("Coach Works Settings", "default_store"),
+		store or get_company_settings(jc.company).default_store,
 		jc.company,
 		_("the store"),
 	)
@@ -816,7 +814,7 @@ def return_materials(job_card: str, rows: str | list) -> str:
 					"stock_uom": have["uom"],
 					"conversion_factor": 1,
 					"s_warehouse": jc.wip_warehouse,
-					"t_warehouse": _store_it_came_from(job_card_item),
+					"t_warehouse": _store_it_came_from(job_card_item, jc.company),
 					"job_card_item": job_card_item,
 				},
 			)
@@ -826,7 +824,7 @@ def return_materials(job_card: str, rows: str | list) -> str:
 	return entry.name
 
 
-def _store_it_came_from(job_card_item: str) -> str:
+def _store_it_came_from(job_card_item: str, company: str) -> str:
 	"""The store of the latest issue of this card row, else the default store."""
 	entry, row = frappe.qb.DocType("Stock Entry"), frappe.qb.DocType("Stock Entry Detail")
 	found = (
@@ -843,7 +841,7 @@ def _store_it_came_from(job_card_item: str) -> str:
 		.orderby(entry.creation, order=frappe.qb.desc)
 		.limit(1)
 	).run()
-	return (found and found[0][0]) or frappe.db.get_single_value("Coach Works Settings", "default_store")
+	return (found and found[0][0]) or get_company_settings(company).default_store
 
 
 def _moved_qty(job_card: str, purpose: str) -> dict:

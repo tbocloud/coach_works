@@ -43,6 +43,19 @@ class TestCompanySettings(ERPNextTestSuite):
 		self.assertEqual(got.warranty_expense_account, self.expense_b)
 		self.assertEqual(got.stores, [self.store_b])
 
+	def test_stores_keep_only_the_companys_warehouses(self):
+		self.add_other_row()
+		extra_b = make_warehouse("Coach B Extra Store", self.other)
+		for warehouse in (extra_b, self.store_b, "Finished Goods - _TC"):
+			self.settings.append("store_warehouses", {"warehouse": warehouse})
+		self.settings.save(ignore_permissions=True)
+		self.assertEqual(get_company_settings(self.other).stores, [self.store_b, extra_b])
+		# the Default Company's list drops the other company's warehouses too
+		stores = get_company_settings(COMPANY).stores
+		self.assertEqual(stores[0], "Stores - _TC")
+		self.assertIn("Finished Goods - _TC", stores)
+		self.assertNotIn(extra_b, stores)
+
 	def test_default_company_falls_back_to_old_fields(self):
 		got = get_company_settings(COMPANY)
 		self.assertEqual(got.default_store, "Stores - _TC")
