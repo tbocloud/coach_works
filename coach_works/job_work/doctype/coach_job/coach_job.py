@@ -24,8 +24,11 @@ class CoachJob(Document):
 				self.company = original_company
 				return
 		if not self.company:
-			self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
-				"Coach Works Settings", "company"
+			user_companies = frappe.defaults.get_user_default_as_list("company")
+			self.company = (
+				(user_companies[0] if user_companies else None)
+				or frappe.db.get_single_value("Coach Works Settings", "company")
+				or frappe.db.get_single_value("Global Defaults", "default_company")
 			)
 
 	def onload(self):

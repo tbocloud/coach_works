@@ -10,6 +10,7 @@ from coach_works.tests.factory import (
 	make_ordered_job,
 	make_user,
 	make_warranty_job,
+	setup_coach_settings,
 )
 
 COMPANY_B = "_Test Coach Company B"
@@ -18,8 +19,8 @@ COMPANY_B = "_Test Coach Company B"
 class TestCoachJobCompany(ERPNextTestSuite):
 	def test_defaults_to_user_company(self):
 		make_company(COMPANY_B, "_TCB")
-		frappe.defaults.set_user_default("Company", COMPANY_B)
-		self.addCleanup(frappe.defaults.clear_user_default, "Company")
+		frappe.defaults.set_user_default("company", COMPANY_B)
+		self.addCleanup(frappe.defaults.clear_user_default, "company")
 		job = make_coach_job(company=None)
 		self.assertEqual(job.company, COMPANY_B)
 
@@ -39,6 +40,7 @@ class TestCoachJobCompany(ERPNextTestSuite):
 
 	def test_company_locked_after_order(self):
 		make_company(COMPANY_B, "_TCB")
+		setup_coach_settings()
 		job, _estimate, _sales_order = make_ordered_job()
 		job.company = COMPANY_B
 		self.assertRaises(frappe.ValidationError, job.save)
