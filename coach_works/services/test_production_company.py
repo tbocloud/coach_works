@@ -9,6 +9,7 @@ from coach_works.tests.factory import (
 	make_coach_job,
 	make_company,
 	make_estimate,
+	make_expense_account,
 	make_operation,
 	make_stock_item,
 	make_warehouse,
@@ -28,6 +29,13 @@ class TestProductionCompany(ERPNextTestSuite):
 		self.fg_b = make_warehouse("Coach B FG", self.other)
 		self.wip_b = make_warehouse("Coach B WIP", self.other)
 		# the workstation's own warehouse belongs to _Test Company
+		# a new company has perpetual inventory on: each operation books its cost to this account
+		frappe.db.set_value(
+			"Company",
+			self.other,
+			"default_operating_cost_account",
+			make_expense_account("Coach B Operating Costs", self.other),
+		)
 		make_workstation(WORKSTATION, "Work In Progress - _TC")
 		make_operation("Fabrication", WORKSTATION)
 		self.settings.append(
