@@ -38,6 +38,16 @@ WORKSPACE_BLOCKS = {
 	"Projects": "Projects Cockpit",
 	"Support": "Support Cockpit",
 	"GST India": "GST Cockpit",
+	# HRMS
+	"Expenses": "Expense Cockpit",
+	"Leaves": "Leave Cockpit",
+	"Payroll": "Payroll Cockpit",
+	"Tax & Benefits": "Payroll Cockpit",
+	"Performance": "Performance Cockpit",
+	"Recruitment": "Recruitment Cockpit",
+	"Shift & Attendance": "Attendance Cockpit",
+	"Tenure": "People Cockpit",
+	"HR Setup": "People Cockpit",
 }
 
 # shown on the coach-works-dashboard page, not on a workspace
