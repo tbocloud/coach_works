@@ -9,6 +9,7 @@ import os
 
 import frappe
 
+from coach_works.dashboards import cockpit
 from coach_works.setup import custom_fields, hidden_fields, qc_templates
 from coach_works.setup.roles import sync_permissions, sync_roles
 
@@ -66,6 +67,7 @@ def after_migrate():
 	sync_settings()
 	# after custom_fields.apply: each parameter group carries its operation
 	qc_templates.sync()
+	cockpit.after_migrate()
 
 
 def sync_module_def():
