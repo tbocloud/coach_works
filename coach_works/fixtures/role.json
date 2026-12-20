@@ -1,14 +1,26 @@
 [
  {
   "doctype": "Role",
-  "name": "Job Work Manager",
-  "role_name": "Job Work Manager",
+  "name": "Coach Manager",
+  "role_name": "Coach Manager",
   "desk_access": 1
  },
  {
   "doctype": "Role",
-  "name": "Job Work User",
-  "role_name": "Job Work User",
+  "name": "Coach Office",
+  "role_name": "Coach Office",
+  "desk_access": 1
+ },
+ {
+  "doctype": "Role",
+  "name": "Coach Supervisor",
+  "role_name": "Coach Supervisor",
+  "desk_access": 1
+ },
+ {
+  "doctype": "Role",
+  "name": "Coach Worker",
+  "role_name": "Coach Worker",
   "desk_access": 1
  }
 ]

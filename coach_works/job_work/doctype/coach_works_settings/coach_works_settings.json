@@ -1,0 +1,140 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "default_store",
+  "store_warehouses",
+  "fg_warehouse",
+  "column_break_1",
+  "body_work_item_group",
+  "default_hsn_code",
+  "quotation_print_format",
+  "warranty_section",
+  "warranty_months",
+  "warranty_expense_account",
+  "column_break_2",
+  "overhead_percent"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "default_store",
+   "fieldtype": "Link",
+   "label": "Default Store",
+   "options": "Warehouse"
+  },
+  {
+   "description": "Warehouses where job materials are kept.",
+   "fieldname": "store_warehouses",
+   "fieldtype": "Table MultiSelect",
+   "label": "Store Warehouses",
+   "options": "Coach Works Store"
+  },
+  {
+   "description": "Where finished vehicles are received.",
+   "fieldname": "fg_warehouse",
+   "fieldtype": "Link",
+   "label": "Finished Goods Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "body_work_item_group",
+   "fieldtype": "Link",
+   "label": "Item Group For Builds",
+   "options": "Item Group",
+   "description": "Filled in as Coach Works Build when the app is installed."
+  },
+  {
+   "default": "87079000",
+   "description": "Set on every new build item, for GST. 87079000 is bodies for motor vehicles.",
+   "fieldname": "default_hsn_code",
+   "fieldtype": "Data",
+   "label": "HSN code for build items"
+  },
+  {
+   "fieldname": "quotation_print_format",
+   "fieldtype": "Link",
+   "label": "Quotation Print Format",
+   "options": "Print Format"
+  },
+  {
+   "fieldname": "warranty_section",
+   "fieldtype": "Section Break",
+   "label": "Warranty and Costing"
+  },
+  {
+   "default": "12",
+   "fieldname": "warranty_months",
+   "fieldtype": "Int",
+   "label": "Warranty (Months)"
+  },
+  {
+   "fieldname": "warranty_expense_account",
+   "fieldtype": "Link",
+   "label": "Warranty Expense Account",
+   "options": "Account"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "10",
+   "description": "Added on top of material, labour and subcontract cost.",
+   "fieldname": "overhead_percent",
+   "fieldtype": "Percent",
+   "label": "Overhead %"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-19 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Coach Works Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Coach Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Coach Office"
+  },
+  {
+   "read": 1,
+   "role": "Coach Supervisor"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

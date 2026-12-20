@@ -11,7 +11,6 @@
   "job_status",
   "column_break_1",
   "color",
-  "requires_quotation",
   "description"
  ],
  "fields": [
@@ -49,19 +48,13 @@
    "label": "Colour"
   },
   {
-   "description": "A job cannot move into this stage until a quotation is accepted for it.",
-   "fieldname": "requires_quotation",
-   "fieldtype": "Check",
-   "label": "Needs an Accepted Quotation"
-  },
-  {
    "fieldname": "description",
    "fieldtype": "Small Text",
    "label": "Description"
   }
  ],
  "links": [],
- "modified": "2026-11-24 10:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Work Stage",
@@ -87,7 +80,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Job Work Manager",
+   "role": "Coach Manager",
    "share": 1,
    "write": 1
   },
@@ -97,8 +90,12 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Job Work User",
+   "role": "Coach Office",
    "share": 1
+  },
+  {
+   "read": 1,
+   "role": "Coach Supervisor"
   }
  ],
  "sort_field": "sequence",

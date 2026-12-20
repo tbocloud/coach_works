@@ -1,3 +1,5 @@
+from coach_works.setup.roles import ROLES
+
 app_name = "coach_works"
 app_title = "Coach Works"
 app_publisher = "TBO Cloud"
@@ -16,29 +18,68 @@ add_to_apps_screen = [
 	}
 ]
 
+doctype_js = {
+	"Lead": "public/js/lead.js",
+	"Quotation": "public/js/quotation.js",
+	"Job Card": ["public/js/subcontract.js", "public/js/job_card.js"],
+	"Coach Job": "public/js/subcontract.js",
+}
+
+# returns count against issues on a job's cards and Work Order (see overrides/manufacturing.py)
+extend_doctype_class = {
+	"Job Card": ["coach_works.overrides.manufacturing.CoachJobCard"],
+	"Work Order": ["coach_works.overrides.manufacturing.CoachWorkOrder"],
+}
+
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 
-fixtures = [
-	{"dt": "Role", "filters": [["role", "in", ["Job Work Manager", "Job Work User"]]]},
-	{
-		"dt": "Custom Field",
-		"filters": [
-			["dt", "in", ["Sales Invoice", "Quotation"]],
-			["fieldname", "=", "coach_work_order"],
-		],
-	},
-]
+fixtures = [{"dt": "Role", "filters": [["role", "in", ROLES]]}]
 
-doctype_js = {"Quotation": "public/js/quotation.js"}
-
+# Handlers live in coach_works/events.py.
 doc_events = {
-	"Quotation": {
-		"on_submit": "coach_works.events.quotation_on_submit",
-		"on_cancel": "coach_works.events.quotation_on_cancel",
+	"Sales Order": {
+		"on_submit": "coach_works.events.sales_order_on_submit",
+		"on_cancel": "coach_works.events.sales_order_on_cancel",
 	},
 	"Sales Invoice": {
+		"before_validate": "coach_works.events.sales_invoice_before_validate",
+		"validate": "coach_works.events.sales_invoice_validate",
 		"on_submit": "coach_works.events.sales_invoice_on_submit",
 		"on_cancel": "coach_works.events.sales_invoice_on_cancel",
 	},
+	"Delivery Note": {
+		"before_validate": "coach_works.events.delivery_note_before_validate",
+		"validate": "coach_works.events.delivery_note_validate",
+		"on_submit": "coach_works.events.delivery_note_on_submit",
+		"before_cancel": "coach_works.events.delivery_note_before_cancel",
+		"on_cancel": "coach_works.events.delivery_note_on_cancel",
+	},
+	"Job Card": {
+		"before_insert": "coach_works.events.job_card_before_insert",
+		"validate": "coach_works.events.job_card_validate",
+		"onload": "coach_works.events.job_card_onload",
+	},
+	"Stock Entry": {
+		"before_validate": "coach_works.events.stock_entry_before_validate",
+		"on_submit": "coach_works.events.stock_entry_on_submit",
+		"before_cancel": "coach_works.events.stock_entry_before_cancel",
+		"on_cancel": "coach_works.events.stock_entry_on_cancel",
+	},
+	"Subcontracting Receipt": {
+		"on_submit": "coach_works.events.subcontracting_receipt_on_submit",
+	},
+	"Payment Entry": {
+		"on_submit": "coach_works.events.payment_entry_on_submit",
+		"on_cancel": "coach_works.events.payment_entry_on_cancel",
+	},
+	"Quality Inspection": {
+		"before_validate": "coach_works.events.quality_inspection_before_validate",
+		"validate": "coach_works.events.quality_inspection_validate",
+		"on_submit": "coach_works.events.quality_inspection_on_submit",
+	},
 }
+
+permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}
+
+has_permission = {"Job Card": "coach_works.services.access.job_card_has_permission"}

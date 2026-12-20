@@ -5,14 +5,6 @@ import json
 import os
 import re
 
-RENAMED = {"Vehicle": "Coach Work Vehicle"}
-
-
-def doctype_name(label):
-	"""Real DocType name for a sidebar label; these DocTypes are spaced, not squashed."""
-	return RENAMED.get(label, label)
-
-
 SPEC = {
 	"app": "coach_works",
 	"app_title": "Coach Works",
@@ -27,22 +19,49 @@ SPEC = {
 			"title": "Coach Works",
 			"module": "Job Work",
 			"icon": "truck",
+			# the order of the spec's "Coach Works workspace and sidebar" section
 			"items": [
 				("page", "Dashboard", "coach-works-dashboard", "layout-dashboard"),
-				("doctype", "Jobs", "Coach Work Order", "clipboard-list"),
+				("doctype", "Leads", "Lead", "user-plus"),
+				("doctype", "Estimates", "Build Estimate", "calculator"),
 				("doctype", "Quotations", "Quotation", "file-text"),
-				("doctype", "Vehicles", doctype_name("Vehicle"), "truck"),
-				("doctype", "Customers", "Customer", "users"),
+				("doctype", "Jobs", "Coach Job", "briefcase"),
+				("doctype", "Vehicles", "Customer Vehicle", "car"),
+				("doctype", "Sales Orders", "Sales Order", "shopping-cart"),
 				("doctype", "Invoices", "Sales Invoice", "receipt"),
 				("doctype", "Payments", "Payment Entry", "wallet"),
+				(
+					"section",
+					"Work",
+					"hammer",
+					[
+						("doctype", "Work Orders", "Work Order"),
+						("doctype", "Job Cards", "Job Card"),
+						(
+							"doctype",
+							"Material Transfers",
+							"Stock Entry",
+							{
+								"filters": [
+									["Stock Entry", "purpose", "=", "Material Transfer for Manufacture"]
+								]
+							},
+						),
+						("doctype", "Subcontracting Orders", "Subcontracting Order"),
+						("doctype", "Quality Inspections", "Quality Inspection"),
+					],
+				),
 				(
 					"section",
 					"Reports",
 					"chart-column",
 					[
+						# script reports of module Job Work (Task 17); the generator does not check they exist
+						("report", "Job Profitability", "Job Profitability"),
+						("report", "Worker Quality", "Worker Quality"),
 						("report", "Jobs In Progress", "Jobs In Progress"),
-						("report", "Ready for Delivery", "Jobs Ready for Delivery"),
-						("report", "Vehicle History", "Vehicle Job History"),
+						("report", "Ready for Delivery", "Ready for Delivery"),
+						("report", "Vehicle History", "Vehicle History"),
 					],
 				),
 				(
@@ -50,10 +69,13 @@ SPEC = {
 					"Setup",
 					"settings",
 					[
-						("doctype", "Work Stages", "Work Stage"),
+						("doctype", "Build Templates", "Build Template"),
 						("doctype", "Vehicle Types", "Vehicle Type"),
-						("doctype", "Items & Services", "Item"),
-						("doctype", "Settings", "Coach Work Settings"),
+						("doctype", "Operations", "Operation"),
+						("doctype", "Workstations", "Workstation"),
+						("doctype", "QC Templates", "Quality Inspection Template"),
+						("doctype", "Items", "Item"),
+						("doctype", "Settings", "Coach Works Settings"),
 					],
 				),
 			],
@@ -115,7 +137,11 @@ def dump(path, doc):
 	print("wrote", os.path.relpath(path, ROOT))
 
 
-def link(kind, label, target, icon=None, child=0):
+def link(kind, label, target, *extra, child=0):
+	"""A link row. `extra` is an optional icon name and/or a dict of options, e.g. `filters`
+	(a list of [doctype, field, operator, value] the list opens with)."""
+	icon = next((e for e in extra if isinstance(e, str)), None)
+	options = next((e for e in extra if isinstance(e, dict)), {})
 	row = {**FLAGS, "type": "Link", "label": label, "child": child}
 	if kind == "url":
 		row.update(link_type="URL", url=target)
@@ -123,6 +149,8 @@ def link(kind, label, target, icon=None, child=0):
 		row.update(link_type=TYPES[kind], link_to=target)
 	if icon:
 		row["icon"] = icon
+	if options.get("filters"):
+		row["filters"] = json.dumps(options["filters"])
 	return row
 
 

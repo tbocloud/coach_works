@@ -1,0 +1,88 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "operation",
+  "workstation",
+  "planned_hours",
+  "labour_rate",
+  "labour_cost",
+  "execution",
+  "supplier",
+  "subcontract_rate"
+ ],
+ "fields": [
+  {
+   "fieldname": "operation",
+   "fieldtype": "Link",
+   "label": "Operation",
+   "options": "Operation",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "workstation",
+   "fieldtype": "Link",
+   "label": "Workstation",
+   "options": "Workstation",
+   "reqd": 1,
+   "in_list_view": 1,
+   "fetch_from": "operation.workstation",
+   "fetch_if_empty": 1
+  },
+  {
+   "fieldname": "planned_hours",
+   "fieldtype": "Float",
+   "label": "Planned Hours",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "labour_rate",
+   "fieldtype": "Currency",
+   "label": "Labour Rate",
+   "permlevel": 1,
+   "fetch_from": "workstation.hour_rate",
+   "fetch_if_empty": 1
+  },
+  {
+   "fieldname": "labour_cost",
+   "fieldtype": "Currency",
+   "label": "Labour Cost",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "execution",
+   "fieldtype": "Select",
+   "label": "Execution",
+   "options": "In-house\nSubcontract",
+   "default": "In-house",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "depends_on": "eval:doc.execution=='Subcontract'"
+  },
+  {
+   "fieldname": "subcontract_rate",
+   "fieldtype": "Currency",
+   "label": "Subcontract Rate",
+   "permlevel": 1,
+   "depends_on": "eval:doc.execution=='Subcontract'"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-19 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Build Estimate Operation",
+ "owner": "Administrator",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

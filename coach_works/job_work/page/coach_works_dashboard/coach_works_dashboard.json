@@ -4,7 +4,7 @@
  "doctype": "Page",
  "icon": "layout-dashboard",
  "idx": 0,
- "modified": "2026-11-24 10:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "coach-works-dashboard",
@@ -15,10 +15,13 @@
    "role": "System Manager"
   },
   {
-   "role": "Job Work Manager"
+   "role": "Coach Manager"
   },
   {
-   "role": "Job Work User"
+   "role": "Coach Office"
+  },
+  {
+   "role": "Coach Supervisor"
   }
  ],
  "shared_page": 0,

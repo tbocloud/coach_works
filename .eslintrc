@@ -26,6 +26,7 @@
 	"root": true,
 	"globals": {
 		"frappe": true,
+		"coach_works": true,
 		"Vue": true,
 		"SetVueGlobals": true,
 		"__": true,

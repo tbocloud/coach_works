@@ -1,0 +1,127 @@
+{%- set company = frappe.get_cached_doc("Company", doc.company) -%}
+{#- the company's default Bank Account; else the one for the company's default bank ledger -#}
+{%- set bank_fields = ["account_name", "bank", "bank_account_no", "branch_code", "iban"] -%}
+{%- set bank = frappe.db.get_value("Bank Account", {"company": doc.company, "is_company_account": 1, "is_default": 1, "disabled": 0}, bank_fields, as_dict=True) -%}
+{%- if not bank and company.default_bank_account -%}
+{%- set bank = frappe.db.get_value("Bank Account", {"account": company.default_bank_account, "disabled": 0}, bank_fields, as_dict=True) -%}
+{%- endif -%}
+{%- set gstin = doc.get("company_gstin") or company.tax_id -%}
+{%- set gst_rate = 1.18 -%}
+<style>
+	.uq { font-size: 12px; color: #1f272e; }
+	.uq h2 { margin: 0; font-size: 20px; }
+	.uq table.items { width: 100%; border-collapse: collapse; margin-top: 12px; }
+	.uq table.items th, .uq table.items td { border: 1px solid #c0c6cc; padding: 5px 8px; vertical-align: top; }
+	.uq table.items th { background: #f3f4f6; }
+	.uq .num { text-align: right; white-space: nowrap; }
+	.uq .muted { color: #6c7680; }
+	.uq .terms li { margin-bottom: 2px; }
+	.uq .sign { margin-top: 48px; text-align: right; }
+</style>
+<div class="uq">
+	<table style="width:100%">
+		<tr>
+			<td style="width:60%">
+				<h2>{{ company.company_name }}</h2>
+				{% if doc.company_address_display %}<div>{{ doc.company_address_display }}</div>{% endif %}
+				{% if gstin %}<div><b>{{ _("GSTIN") }}:</b> {{ gstin }}</div>{% endif %}
+				{% if company.phone_no %}<div>{{ _("Phone") }}: {{ company.phone_no }}</div>{% endif %}
+				{% if company.email %}<div>{{ _("Email") }}: {{ company.email }}</div>{% endif %}
+			</td>
+			<td style="width:40%; text-align:right">
+				<h2>{{ _("QUOTATION") }}</h2>
+				<div><b>{{ doc.name }}</b></div>
+				<div>{{ _("Date") }}: {{ doc.get_formatted("transaction_date") }}</div>
+				{% if doc.valid_till %}<div>{{ _("Valid till") }}: {{ doc.get_formatted("valid_till") }}</div>{% endif %}
+			</td>
+		</tr>
+	</table>
+
+	<hr>
+	<div>
+		<b>{{ _("To") }}:</b> {{ doc.customer_name or doc.party_name }}
+		{% if doc.address_display %}<div>{{ doc.address_display }}</div>{% endif %}
+	</div>
+
+	<table class="items">
+		<thead>
+			<tr>
+				<th style="width:36px">{{ _("Sr") }}</th>
+				<th>{{ _("Description") }}</th>
+				<th class="num">{{ _("Qty") }}</th>
+				<th class="num">{{ _("Rate") }}</th>
+				<th class="num">{{ _("Amount") }}</th>
+			</tr>
+		</thead>
+		<tbody>
+		{%- for row in doc.items -%}
+			{%- set display = row.get("price_display") or "Priced" -%}
+			<tr>
+				<td>{{ loop.index }}</td>
+				<td>
+					<b>{{ row.item_name }}</b>
+					{% if row.description and row.description != row.item_name %}<div class="muted">{{ row.description }}</div>{% endif %}
+				</td>
+				<td class="num">{{ row.get_formatted("qty") }} {{ row.uom }}</td>
+				{%- if display == "To Be Supplied" -%}
+					<td class="num" colspan="2" style="text-align:center">{{ _("To be supplied") }}</td>
+				{%- elif display == "At Actual" -%}
+					<td class="num" colspan="2" style="text-align:center">{{ _("Actual") }}</td>
+				{%- else -%}
+					{#- the quotation stores the GST-free rate; the customer sees the amount with GST (rate x 1.18 x qty) -#}
+					{%- set gross_rate = (row.rate * gst_rate) | round(2) -%}
+					{%- set gross_amount = (row.rate * gst_rate * row.qty) | round(2) -%}
+					<td class="num">{{ frappe.utils.fmt_money(gross_rate, currency=doc.currency) }}</td>
+					<td class="num">{{ frappe.utils.fmt_money(gross_amount, currency=doc.currency) }}</td>
+				{%- endif -%}
+			</tr>
+		{%- endfor -%}
+		</tbody>
+		<tfoot>
+			<tr>
+				<td colspan="4" class="num">{{ _("Net Total") }}</td>
+				<td class="num">{{ doc.get_formatted("net_total") }}</td>
+			</tr>
+			{%- for tax in doc.taxes -%}
+			<tr>
+				<td colspan="4" class="num">{{ tax.description }}</td>
+				<td class="num">{{ tax.get_formatted("tax_amount") }}</td>
+			</tr>
+			{%- endfor -%}
+			<tr>
+				<td colspan="4" class="num"><b>{{ _("Grand Total") }}</b></td>
+				<td class="num"><b>{{ doc.get_formatted("rounded_total" if doc.rounded_total else "grand_total") }}</b></td>
+			</tr>
+		</tfoot>
+	</table>
+	<div class="muted" style="margin-top:4px">
+		{{ _("Rate and amount per item include GST at 18%.") }}
+		{{ _("Items marked To be supplied or Actual are not part of the total.") }}
+	</div>
+
+	<div style="margin-top:14px">
+		<b>{{ _("Terms and conditions") }}</b>
+		<ul class="terms">
+			<li>{{ _("This quotation is valid for 30 days.") }}</li>
+			<li>{{ _("Payment: 60% advance with the order.") }}</li>
+			<li>{{ _("20% for equipment within 20 days.") }}</li>
+			<li>{{ _("Balance 20% on delivery.") }}</li>
+			<li>{{ _("Delivery in 40 to 45 working days from the advance.") }}</li>
+		</ul>
+	</div>
+
+	{% if bank %}
+	<div style="margin-top:10px">
+		<b>{{ _("Bank details") }}</b>
+		<div>{{ _("Account name") }}: {{ bank.account_name }}</div>
+		{% if bank.bank %}<div>{{ _("Bank") }}: {{ bank.bank }}</div>{% endif %}
+		{% if bank.bank_account_no %}<div>{{ _("Account no") }}: {{ bank.bank_account_no }}</div>{% endif %}
+		{% if bank.branch_code %}<div>{{ _("IFSC") }}: {{ bank.branch_code }}</div>{% endif %}
+	</div>
+	{% endif %}
+
+	<div class="sign">
+		<div>{{ _("For") }} <b>{{ company.company_name }}</b></div>
+		<div style="margin-top:36px">{{ _("Authorised Signatory") }}</div>
+	</div>
+</div>

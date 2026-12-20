@@ -1,43 +1,42 @@
-// Quotations made for a Coach Works job: accept one to load its lines into the job.
 frappe.ui.form.on("Quotation", {
 	refresh(frm) {
-		const job = frm.doc.coach_work_order;
-		if (!job || frm.is_new()) return;
+		const d = frm.doc;
+		if (d.docstatus !== 1 || !d.coach_job || ["Ordered", "Lost"].includes(d.status)) return;
 
-		frm.add_custom_button(__("Open Job"), () =>
-			frappe.set_route("Form", "Coach Work Order", job)
-		);
-
-		if (frm.doc.docstatus !== 1 || frm.doc.status === "Lost") return;
-		frappe.db
-			.get_value("Coach Work Order", job, ["quotation", "sales_invoice"])
-			.then(({ message }) => {
-				if (!message || message.sales_invoice) return;
-				if (message.quotation === frm.doc.name) {
-					frm.dashboard.add_comment(
-						__("This is the accepted quotation for job {0}.", [job]),
-						"green",
-						true
-					);
-					return;
-				}
-				frm.add_custom_button(__("Accept for Job"), () => {
-					const replace = message.quotation
-						? __("This replaces the accepted quotation {0}.", [message.quotation]) +
-						  " "
-						: "";
-					frappe.confirm(
-						replace + __("Copy these items into job {0} and mark it Approved?", [job]),
-						() =>
-							frappe
-								.call({
-									method: "coach_works.job_work.doctype.coach_work_order.coach_work_order.accept_quotation",
-									args: { quotation: frm.doc.name },
-									freeze: true,
-								})
-								.then(() => frappe.set_route("Form", "Coach Work Order", job))
-					);
-				}).addClass("btn-primary");
+		if (frappe.model.can_create("Sales Order")) {
+			frm.add_custom_button(__("Accept"), () => {
+				frappe.confirm(
+					__("The customer accepted this quotation. Make the order now?"),
+					async () => {
+						const { message } = await frappe.call({
+							method: "coach_works.services.selling.accept_quotation",
+							args: { quotation: d.name },
+							freeze: true,
+							freeze_message: __("Making the order..."),
+						});
+						if (message) frappe.set_route("Form", "Sales Order", message);
+					}
+				);
 			});
+			frm.change_custom_button_type(__("Accept"), null, "primary");
+		}
+
+		if (frappe.model.can_write("Build Estimate")) {
+			frm.add_custom_button(__("Reject"), () => {
+				frappe.prompt(
+					{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1 },
+					async ({ reason }) => {
+						await frappe.call({
+							method: "coach_works.services.selling.reject_quotation",
+							args: { quotation: d.name, reason },
+							freeze: true,
+						});
+						frm.reload_doc();
+					},
+					__("Reject quotation"),
+					__("Reject")
+				);
+			});
+		}
 	},
 });

@@ -1,6 +1,6 @@
 {
  "app": "coach_works",
- "creation": "2026-11-24 07:57:14.509229",
+ "creation": "2026-12-19 23:42:15.695105",
  "docstatus": 0,
  "doctype": "Desktop Icon",
  "hidden": 0,
@@ -10,7 +10,7 @@
  "link": "/desk/coach-works-dashboard",
  "link_type": "External",
  "logo_url": "/assets/coach_works/logo.svg",
- "modified": "2026-11-24 07:57:14.509229",
+ "modified": "2026-12-19 23:42:15.695105",
  "modified_by": "Administrator",
  "name": "Coach Works",
  "owner": "Administrator",

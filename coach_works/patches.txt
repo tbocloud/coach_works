@@ -8,3 +8,4 @@ coach_works.patches.v1_0.jobs_without_submit
 coach_works.patches.v1_0.rename_estimate_stage
 coach_works.patches.v1_0.remove_old_desk_records
 coach_works.patches.v1_0.fill_vehicle_names
+coach_works.patches.v2_0.remove_v1
