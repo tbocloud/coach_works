@@ -11,6 +11,7 @@ from coach_works.tests.factory import (
 	make_operation,
 	make_stock_item,
 	make_workstation,
+	setup_coach_settings,
 )
 
 
@@ -150,6 +151,7 @@ class TestCoachJob(ERPNextTestSuite):
 	def test_make_job_from_lead(self):
 		from coach_works.job_work.doctype.coach_job.coach_job import make_job_from_lead
 
+		setup_coach_settings()  # a job needs a company: here the settings company
 		lead = frappe.get_doc(
 			{
 				"doctype": "Lead",
