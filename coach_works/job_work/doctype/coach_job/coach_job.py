@@ -14,6 +14,19 @@ class CoachJob(Document):
 	def before_insert(self):
 		# a new job always starts at the first stage; stage.set_stage moves it on from there
 		self.stage = FIRST_STAGE
+		self.set_company()
+
+	def set_company(self):
+		"""A warranty job follows its original job; any other job takes the user's company when none is given."""
+		if self.job_type in NEEDS_ORIGINAL_JOB and self.original_job:
+			original_company = frappe.db.get_value("Coach Job", self.original_job, "company")
+			if original_company:
+				self.company = original_company
+				return
+		if not self.company:
+			self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
+				"Coach Works Settings", "company"
+			)
 
 	def onload(self):
 		# the form shows Make Invoice only while the job has no invoice, draft or submitted
@@ -28,6 +41,7 @@ class CoachJob(Document):
 
 	def validate(self):
 		self.keep_stage()
+		self.validate_company()
 		self.status = get_job_status(self.stage)
 		self.validate_job_type()
 		self.validate_vehicle()
@@ -42,6 +56,12 @@ class CoachJob(Document):
 		saved = frappe.db.get_value("Coach Job", self.name, "stage")
 		if saved and self.stage != saved:
 			self.stage = saved
+
+	def validate_company(self):
+		if self.is_new() or not self.sales_order:
+			return
+		if self.company != frappe.db.get_value("Coach Job", self.name, "company"):
+			frappe.throw(_("The company cannot change after the order is made."))
 
 	def validate_job_type(self):
 		if self.job_type == "Job Work":
@@ -227,6 +247,7 @@ def make_job_from_lead(lead: str) -> str:
 			"customer": customer,
 			"customer_vehicle": vehicle.name,
 			"lead": lead_doc.name,
+			"company": lead_doc.get("company"),
 		}
 	).insert()
 	return job.name
