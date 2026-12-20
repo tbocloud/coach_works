@@ -9,7 +9,7 @@ import os
 
 import frappe
 
-from coach_works.setup import custom_fields, qc_templates
+from coach_works.setup import custom_fields, hidden_fields, qc_templates
 from coach_works.setup.roles import sync_permissions, sync_roles
 
 # (stage, colour, job status)
@@ -57,6 +57,7 @@ def after_migrate():
 	sync_module_def()
 	sync_roles()
 	custom_fields.apply()
+	hidden_fields.apply()
 	sync_permissions()
 	sync_work_stages()
 	sync_vehicle_types()
