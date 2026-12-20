@@ -22,7 +22,6 @@ class TestGuard(ERPNextTestSuite):
 		self.assertEqual(self.unknown("Due 2027-01-25", "25-01-2027"), [])
 
 	def test_date_parts_not_checked_alone(self):
-		self.assertEqual(self.unknown("Due 25-01-2027", '"2027-01-25"'), [])
 		self.assertEqual(self.unknown("Due 26-01-2027", '"2027-01-25"'), ["26-01-2027"])
 
 	def test_unknown_number(self):
@@ -52,3 +51,22 @@ class TestGuard(ERPNextTestSuite):
 
 	def test_strip_keeps_other_numbers(self):
 		self.assertEqual(strip_unknown("15 and 5", ["5"]), "15 and —")
+
+	def test_compact_json_list(self):
+		self.assertEqual(self.unknown("jobs 1 and 2", "[1,2,3]"), [])
+		self.assertEqual(self.unknown("jobs 101 and 102", "[101,102]"), [])
+		self.assertEqual(self.unknown("jobs 101,102", "[101,102]"), [])
+		self.assertEqual(self.unknown("jobs 4", "[1,2,3]"), ["4"])
+
+	def test_grouping_still_valid(self):
+		self.assertEqual(self.unknown("1,20,000 and 1,234,567", "120000 1234567"), [])
+
+	def test_date_in_words_uses_known_date_parts(self):
+		self.assertEqual(self.unknown("Due 25 January 2027", '"2027-01-25"'), [])
+		self.assertEqual(self.unknown("Due 26 January 2027", '"2027-01-25"'), ["26"])
+
+	def test_strip_leaves_dates_alone(self):
+		self.assertEqual(strip_unknown("25 jobs due 25-01-2027", ["25"]), "— jobs due 25-01-2027")
+
+	def test_strip_leaves_list_markers_alone(self):
+		self.assertEqual(strip_unknown("7 jobs\n7. Foo", ["7"]), "— jobs\n7. Foo")

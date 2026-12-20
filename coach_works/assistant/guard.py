@@ -11,7 +11,13 @@ DATE_RE = re.compile(
 	rf"|(?P<d2>[{DIGIT}]{{1,2}})[-/](?P<m2>[{DIGIT}]{{1,2}})[-/](?P<y2>[{DIGIT}]{{4}})"
 	rf")(?![{DIGIT}])"
 )
-NUMBER_RE = re.compile(rf"(?<![{DIGIT}])[{DIGIT}]+(?:,[{DIGIT}]+)*(?:\.[{DIGIT}]+)?")
+NUMBER_RE = re.compile(
+	rf"(?<![{DIGIT}])(?:"
+	rf"[{DIGIT}]{{1,3}}(?:,[{DIGIT}]{{3}})+"
+	rf"|[{DIGIT}]{{1,3}}(?:,[{DIGIT}]{{2}})*,[{DIGIT}]{{3}}"
+	rf"|[{DIGIT}]+"
+	rf")(?![{DIGIT}])(?:\.[{DIGIT}]+)?"
+)
 LIST_MARKER_RE = re.compile(r"^[ \t]*[1-9]\.(?=\s)", re.MULTILINE)
 
 BLANK = "—"
@@ -38,25 +44,32 @@ def _date_key(match):
 
 
 def _scan(text, skip_list_markers=False):
-	"""Yield (token as written, normalised key) for every date and number in text."""
+	"""Return (start, end, token as written, key, kind) for every date and number in text.
+
+	kind is "date" or "number". Digits inside a date are not scanned as separate numbers.
+	"""
 	text = text or ""
 	found = []
 	taken = []
 	for match in DATE_RE.finditer(text):
-		found.append((match.start(), match.group(0), _date_key(match)))
+		found.append((match.start(), match.end(), match.group(0), _date_key(match), "date"))
 		taken.append((match.start(), match.end()))
-	markers = {}
+	markers = []
 	if skip_list_markers:
-		markers = {m.start(): m.end() for m in LIST_MARKER_RE.finditer(text)}
+		markers = [(m.start(), m.end()) for m in LIST_MARKER_RE.finditer(text)]
 	for match in NUMBER_RE.finditer(text):
 		if any(a <= match.start() < b for a, b in taken):
 			continue
-		if any(start <= match.start() and match.end() <= end for start, end in markers.items()):
+		if any(start <= match.start() and match.end() <= end for start, end in markers):
 			# a list marker such as "3." at the start of a line
 			continue
-		found.append((match.start(), match.group(0), _normalise(match.group(0))))
+		found.append((match.start(), match.end(), match.group(0), _normalise(match.group(0)), "number"))
 	found.sort()
-	return [(token, key) for _, token, key in found]
+	return found
+
+
+def _date_parts(token):
+	return [_normalise(part) for part in re.split(r"[-/]", token)]
 
 
 def known_numbers(*texts):
@@ -65,26 +78,36 @@ def known_numbers(*texts):
 	for text in texts:
 		if text is None:
 			continue
-		for _token, key in _scan(str(text)):
+		for _start, _end, token, key, kind in _scan(str(text)):
 			known.add(key)
+			if kind == "date":
+				known.update(_date_parts(token))
+			elif "," in token:
+				# compact data such as [101,102] may also mean separate numbers
+				known.update(_normalise(part) for part in token.split(",") if part)
 	return known
 
 
 def unknown_numbers(answer, known):
 	"""Numbers in answer, as written, that are not in known. In order, no duplicates."""
 	result = []
-	for token, key in _scan(answer, skip_list_markers=True):
+	for _start, _end, token, key, _kind in _scan(answer, skip_list_markers=True):
 		if key not in known and token not in result:
 			result.append(token)
 	return result
 
 
 def strip_unknown(answer, unknown):
-	"""Replace each unknown number token with a dash, keeping surrounding text."""
+	"""Replace each unknown number token with a dash, keeping surrounding text.
+
+	Works by position from the same scan unknown_numbers uses, so dates, list markers and
+	longer numbers that merely contain the token are left alone.
+	"""
+	answer = answer or ""
 	if not unknown:
 		return answer
-	pattern = "|".join(
-		rf"(?<![{DIGIT}.,]){re.escape(token)}(?![{DIGIT}]|[.,][{DIGIT}])"
-		for token in sorted(unknown, key=len, reverse=True)
-	)
-	return re.sub(pattern, BLANK, answer or "")
+	wanted = set(unknown)
+	for start, end, token, _key, kind in reversed(_scan(answer, skip_list_markers=True)):
+		if kind == "number" and token in wanted:
+			answer = answer[:start] + BLANK + answer[end:]
+	return answer
