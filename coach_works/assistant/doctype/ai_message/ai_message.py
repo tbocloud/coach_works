@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class AiMessage(Document):
+class AIMessage(Document):
 	pass

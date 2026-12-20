@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class CoachWorksAiSettings(Document):
+class CoachWorksAISettings(Document):
 	pass

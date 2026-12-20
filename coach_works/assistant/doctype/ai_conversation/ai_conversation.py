@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class AiConversation(Document):
+class AIConversation(Document):
 	pass

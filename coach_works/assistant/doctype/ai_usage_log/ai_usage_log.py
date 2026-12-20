@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class AiUsageLog(Document):
+class AIUsageLog(Document):
 	pass

@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class AiAssistantProvider(Document):
+class AIAssistantProvider(Document):
 	pass
