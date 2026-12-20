@@ -1,0 +1,71 @@
+{
+ "actions": [],
+ "creation": "2026-12-20 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "primary_provider",
+  "fallback_provider",
+  "providers",
+  "daily_limit",
+  "allowed_roles"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "primary_provider",
+   "fieldtype": "Data",
+   "label": "Primary Provider",
+   "description": "A Provider Name from the table below"
+  },
+  {
+   "fieldname": "fallback_provider",
+   "fieldtype": "Data",
+   "label": "Fallback Provider",
+   "description": "Used when the primary provider fails"
+  },
+  {
+   "fieldname": "providers",
+   "fieldtype": "Table",
+   "label": "Providers",
+   "options": "AI Assistant Provider"
+  },
+  {
+   "fieldname": "daily_limit",
+   "fieldtype": "Int",
+   "label": "Daily Limit (questions per user)",
+   "default": "50"
+  },
+  {
+   "fieldname": "allowed_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Allowed Roles",
+   "options": "Has Role",
+   "description": "Empty means Coach Manager, Coach Office, Coach Supervisor and System Manager"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-20 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Assistant",
+ "name": "Coach Works AI Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "issingle": 1
+}
