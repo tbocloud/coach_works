@@ -115,10 +115,9 @@ class TestProviders(ERPNextTestSuite):
 		self.assertEqual(providers.get_providers()[0].name, "main")
 
 	def test_provider_without_key_is_skipped(self):
-		settings = frappe.get_doc("Coach Works AI Settings")
-		settings.providers[0].api_key = ""
-		settings.save()
-		self.assertEqual([p.name for p in providers.get_providers()], ["backup"])
+		keys = iter([None, "sk-backup987654"])
+		with patch.object(providers, "get_decrypted_password", side_effect=lambda *a, **k: next(keys)):
+			self.assertEqual([p.name for p in providers.get_providers()], ["backup"])
 
 	def test_redact_and_cost(self):
 		self.assertNotIn("abcd1234", providers.redact("bad abcd1234 here", "abcd1234"))
