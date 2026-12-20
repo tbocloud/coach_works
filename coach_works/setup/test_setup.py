@@ -4,6 +4,7 @@ from erpnext.tests.utils import ERPNextTestSuite
 from coach_works.install import STAGES
 from coach_works.patches.v2_0.remove_v1 import migrate_stages, move_roles
 from coach_works.setup.custom_fields import CUSTOM_FIELDS
+from coach_works.setup.hidden_fields import HIDDEN_FIELDS
 from coach_works.setup.roles import ROLES, sync_permissions
 from coach_works.tests.factory import setup_coach_settings
 
@@ -26,6 +27,15 @@ class TestSetup(ERPNextTestSuite):
 			meta = frappe.get_meta(doctype)
 			for field in fields:
 				self.assertTrue(meta.has_field(field["fieldname"]), f"{doctype}.{field['fieldname']}")
+
+	def test_unused_fields_hidden(self):
+		for doctype, fieldnames in HIDDEN_FIELDS.items():
+			meta = frappe.get_meta(doctype)
+			for fieldname in fieldnames:
+				field = meta.get_field(fieldname)
+				self.assertIsNotNone(field, f"{doctype}.{fieldname}")
+				self.assertTrue(field.hidden, f"{doctype}.{fieldname} should be hidden")
+				self.assertFalse(field.reqd, f"{doctype}.{fieldname} is mandatory")
 
 	def test_roles_exist(self):
 		for role in ROLES:
