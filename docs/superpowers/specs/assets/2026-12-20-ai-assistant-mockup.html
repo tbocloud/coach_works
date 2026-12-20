@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Coach Job with AI assistant</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Sans+Malayalam:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#f4f5f6}
+a{color:#1f6fd1}a:hover{color:#174f96}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 100vh; font-family: Inter, 'Noto Sans Malayalam', system-ui, sans-serif; color: #1f2328; font-size: 14px; display: flex; flex-direction: column">
+
+<header style="height: 52px; background: #ffffff; border-bottom: 1px solid #e2e4e8; display: flex; align-items: center; gap: 16px; padding: 0 20px; flex-wrap: wrap">
+  <div style="width: 30px; height: 30px; border-radius: 8px; background: #1f2328; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px">UC</div>
+  <nav aria-label="Breadcrumb" style="display: flex; gap: 8px; color: #5b6470; font-size: 13px"><span>Coach Works</span><span>/</span><span>Coach Job</span><span>/</span><span style="color: #1f2328; font-weight: 500">CJ-2026-00012</span></nav>
+  <div style="flex: 1 1 200px"></div>
+  <label style="display: flex; align-items: center; gap: 8px; background: #f0f1f3; border-radius: 8px; padding: 7px 12px; color: #5b6470; font-size: 13px; width: 260px">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input aria-label="Search" placeholder="Search or type a command" style="border: 0; background: transparent; outline: none; font: inherit; width: 100%">
+  </label>
+  <button style="display: flex; align-items: center; gap: 6px; border: 1px solid #c9b8f5; background: #f3eefe; color: #4c2a9e; border-radius: 8px; padding: 7px 12px; font-weight: 500; font-size: 13px">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9.5l-4.2 1.9L12 16l-1.8-4.6L6 9.5l4.2-1.9z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>Ask AI <span style="color: #7b67b8; font-size: 12px">Ctrl+J</span>
+  </button>
+  <div aria-label="Office user" style="width: 30px; height: 30px; border-radius: 50%; background: #dfe7f5; color: #1f4f96; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">AM</div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1; align-items: stretch">
+
+  <nav aria-label="Coach Works" style="flex: 0 0 200px; background: #ffffff; border-right: 1px solid #e2e4e8; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px">
+    <div style="padding: 6px 10px; color: #5b6470; font-size: 12px; font-weight: 600">COACH WORKS</div>
+    <a href="#" style="padding: 8px 10px; border-radius: 6px; color: #1f2328; text-decoration: none">Dashboard</a>
+    <a href="#" style="padding: 8px 10px; border-radius: 6px; background: #f0f1f3; color: #1f2328; text-decoration: none; font-weight: 500">Coach Job</a>
+    <a href="#" style="padding: 8px 10px; border-radius: 6px; color: #1f2328; text-decoration: none">Build Estimate</a>
+    <a href="#" style="padding: 8px 10px; border-radius: 6px; color: #1f2328; text-decoration: none">Build Template</a>
+    <a href="#" style="padding: 8px 10px; border-radius: 6px; color: #1f2328; text-decoration: none">Customer Vehicle</a>
+    <a href="#" style="padding: 8px 10px; border-radius: 6px; color: #1f2328; text-decoration: none">Reports</a>
+  </nav>
+
+  <main style="flex: 999 1 520px; min-width: 0; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 600">Malabar Bites – Food Truck (Tata Ace)</h1>
+      <span style="background: #fff4e0; color: #8a4b00; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 500">In Work</span>
+      <div style="flex: 1"></div>
+      <button style="border: 1px solid #d5d8dd; background: #fff; border-radius: 8px; padding: 7px 14px">Job</button>
+      <button style="border: 0; background: #1f2328; color: #fff; border-radius: 8px; padding: 8px 14px; font-weight: 500">Issue Materials</button>
+    </div>
+    <div style="background: #fff; border: 1px solid #e2e4e8; border-radius: 10px; padding: 12px 16px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 10px; color: #6b7480">
+      <span>✓ Enquiry</span><span>›</span><span>✓ Estimating</span><span>›</span><span>✓ Quoted</span><span>›</span><span>✓ Ordered</span><span>›</span><span style="color: #1f2328; font-weight: 600">● In Work</span><span>›</span><span>Quality Check</span><span>›</span><span>Ready</span><span>›</span><span>Delivered</span>
+    </div>
+    <div style="background: #fff; border: 1px solid #e2e4e8; border-radius: 10px; padding: 20px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px">
+      <div><div style="color: #5b6470; font-size: 12px">Customer</div><div style="margin-top: 4px">Malabar Bites</div></div>
+      <div><div style="color: #5b6470; font-size: 12px">Vehicle</div><div style="margin-top: 4px">KL-03-TEMP-2291</div></div>
+      <div><div style="color: #5b6470; font-size: 12px">Build Template</div><div style="margin-top: 4px">Food Truck - Tata Ace</div></div>
+      <div><div style="color: #5b6470; font-size: 12px">Promised Delivery</div><div style="margin-top: 4px">25-01-2027</div></div>
+      <div><div style="color: #5b6470; font-size: 12px">Supervisor</div><div style="margin-top: 4px">Arjun Menon</div></div>
+      <div><div style="color: #5b6470; font-size: 12px">Balance Due</div><div style="margin-top: 4px">₹1,93,520</div></div>
+    </div>
+    <div style="background: #fff; border: 1px solid #e2e4e8; border-radius: 10px; overflow-x: auto">
+      <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+        <thead><tr style="text-align: left; color: #5b6470; background: #f8f9fa"><th style="padding: 10px 16px; font-weight: 500">Step</th><th style="padding: 10px 16px; font-weight: 500">Place</th><th style="padding: 10px 16px; font-weight: 500">Worker</th><th style="padding: 10px 16px; font-weight: 500">Status</th></tr></thead>
+        <tbody>
+          <tr style="border-top: 1px solid #eef0f2"><td style="padding: 10px 16px">Fabrication</td><td style="padding: 10px 16px">Fabrication Shed</td><td style="padding: 10px 16px">Rakesh Yadav</td><td style="padding: 10px 16px; color: #1b7a3d">Completed</td></tr>
+          <tr style="border-top: 1px solid #eef0f2"><td style="padding: 10px 16px">Doors &amp; Locks</td><td style="padding: 10px 16px">Fabrication Shed</td><td style="padding: 10px 16px">Manoj Verma</td><td style="padding: 10px 16px; color: #8a4b00">Work In Progress</td></tr>
+          <tr style="border-top: 1px solid #eef0f2"><td style="padding: 10px 16px">Electrical</td><td style="padding: 10px 16px">Electrical Bay</td><td style="padding: 10px 16px">—</td><td style="padding: 10px 16px; color: #5b6470">Open</td></tr>
+          <tr style="border-top: 1px solid #eef0f2"><td style="padding: 10px 16px">Paint</td><td style="padding: 10px 16px">Paint Shed</td><td style="padding: 10px 16px">—</td><td style="padding: 10px 16px; color: #5b6470">Open</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <aside aria-label="Coach Works Assistant" style="flex: 1 1 360px; max-width: 440px; min-width: 0; background: #ffffff; border-left: 1px solid #e2e4e8; display: flex; flex-direction: column">
+    <div style="padding: 14px 16px; border-bottom: 1px solid #eef0f2; display: flex; align-items: center; gap: 10px">
+      <div style="width: 28px; height: 28px; border-radius: 8px; background: #f3eefe; color: #5b35c4; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9.5l-4.2 1.9L12 16l-1.8-4.6L6 9.5l4.2-1.9z"/></svg></div>
+      <div style="flex: 1"><div style="font-weight: 600">Coach Works Assistant</div><div style="font-size: 12px; color: #5b6470">മലയാളത്തിലോ ഇംഗ്ലീഷിലോ ചോദിക്കാം</div></div>
+      <button aria-label="Close assistant" style="border: 0; background: transparent; color: #5b6470; padding: 6px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div style="padding: 10px 16px 0"><span style="display: inline-block; background: #f0f1f3; border-radius: 999px; padding: 4px 10px; font-size: 12px; color: #3d4450">Looking at: CJ-2026-00012</span></div>
+
+    <div style="flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <sc-if value="{{ isStatus }}" hint-placeholder-val="{{ true }}">
+        <div style="align-self: flex-end; max-width: 85%; background: #1f2328; color: #fff; border-radius: 14px 14px 4px 14px; padding: 10px 14px">ഈ ജോബ് എവിടെ എത്തി?</div>
+        <div style="max-width: 92%; display: flex; flex-direction: column; gap: 10px">
+          <div style="line-height: 1.55">CJ-2026-00012 ഇപ്പോൾ <b>In Work</b> ആണ്. Fabrication കഴിഞ്ഞു, Doors &amp; Locks നടക്കുന്നു. Promised delivery-ക്ക് 6 ദിവസം ബാക്കി, 3 steps കൂടി ചെയ്യാനുണ്ട്.</div>
+          <div style="border: 1px solid #e2e4e8; border-radius: 10px; padding: 12px; font-size: 13px; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; justify-content: space-between"><span>Fabrication</span><span style="color: #1b7a3d">Completed</span></div>
+            <div style="display: flex; justify-content: space-between"><span>Doors &amp; Locks</span><span style="color: #8a4b00">In progress</span></div>
+            <div style="display: flex; justify-content: space-between"><span>Electrical, Paint</span><span style="color: #5b6470">Not started</span></div>
+            <div style="background: #fff4e0; color: #7a4200; border-radius: 6px; padding: 8px; font-size: 12px">⚠ Paint Shed-ൽ ഇപ്പോൾ 3 വണ്ടി ഉണ്ട് — delivery വൈകാൻ സാധ്യത.</div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap"><button style="border: 1px solid #d5d8dd; background: #fff; border-radius: 8px; padding: 7px 12px; font-size: 13px">Open Job Card</button><button style="border: 1px solid #d5d8dd; background: #fff; border-radius: 8px; padding: 7px 12px; font-size: 13px">Supervisor-നെ remind ചെയ്യുക</button></div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isEstimate }}" hint-placeholder-val="{{ false }}">
+        <div style="align-self: flex-end; max-width: 85%; background: #1f2328; color: #fff; border-radius: 14px 14px 4px 14px; padding: 10px 14px">Tata Ace food truck-ന് estimate ഉണ്ടാക്ക്. Dosa tawa-യും fire extinguisher-ഉം വേണം.</div>
+        <div style="max-width: 92%; display: flex; flex-direction: column; gap: 10px">
+          <div style="line-height: 1.55">ഇതാ draft. <b>ഒന്നും save ചെയ്തിട്ടില്ല</b> — നിങ്ങൾ "Create" അമർത്തുമ്പോൾ മാത്രം.</div>
+          <div style="border: 1px solid #e2e4e8; border-radius: 10px; font-size: 13px; overflow: hidden">
+            <div style="padding: 10px 12px; background: #f8f9fa; font-weight: 500">Build Estimate (draft) · Food Truck - Tata Ace</div>
+            <div style="padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+              <div style="display: flex; justify-content: space-between"><span>Body Work (GST 18% extra)</span><span>₹4,10,000</span></div>
+              <div style="display: flex; justify-content: space-between"><span>Dosa Tawa 2' x 1.5'</span><span>₹16,500</span></div>
+              <div style="display: flex; justify-content: space-between"><span>Fire Extinguisher (2 kg)</span><span>₹2,600</span></div>
+              <div style="display: flex; justify-content: space-between; border-top: 1px solid #eef0f2; padding-top: 8px; font-weight: 600"><span>Total incl. GST</span><span>₹5,02,900</span></div>
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap"><button style="border: 0; background: #1f2328; color: #fff; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500">Create draft estimate</button><button style="border: 1px solid #d5d8dd; background: #fff; border-radius: 8px; padding: 7px 12px; font-size: 13px">മാറ്റം വരുത്തുക</button></div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isPhoto }}" hint-placeholder-val="{{ false }}">
+        <div style="align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; gap: 6px; align-items: flex-end">
+          <div style="width: 150px; height: 96px; border-radius: 10px; background: #eceef1; border: 1px solid #d5d8dd; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #5b6470">QC checklist photo</div>
+          <div style="background: #1f2328; color: #fff; border-radius: 14px 14px 4px 14px; padding: 10px 14px">ഈ checklist കയറ്റാമോ?</div>
+        </div>
+        <div style="max-width: 92%; display: flex; flex-direction: column; gap: 10px">
+          <div style="line-height: 1.55">Checklist വായിച്ചു: <b>2 points NOT OK</b>. ബാക്കി എല്ലാം OK.</div>
+          <div style="border: 1px solid #e2e4e8; border-radius: 10px; padding: 12px; font-size: 13px; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; justify-content: space-between; gap: 8px"><span>C4 · Air shocks installed for all doors</span><span style="color: #b42318; white-space: nowrap">NOT OK</span></div>
+            <div style="display: flex; justify-content: space-between; gap: 8px"><span>H2 · No paint bubbles, cracks or peel-off</span><span style="color: #b42318; white-space: nowrap">NOT OK</span></div>
+            <div style="color: #5b6470; font-size: 12px">Doors &amp; Locks: Manoj Verma · Paint: Vikram Singh</div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap"><button style="border: 0; background: #1f2328; color: #fff; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500">Quality Inspection-ൽ fill ചെയ്യുക</button></div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isReport }}" hint-placeholder-val="{{ false }}">
+        <div style="align-self: flex-end; max-width: 85%; background: #1f2328; color: #fff; border-radius: 14px 14px 4px 14px; padding: 10px 14px">ഈ മാസം എത്ര വണ്ടി deliver ചെയ്തു?</div>
+        <div style="max-width: 92%; display: flex; flex-direction: column; gap: 10px">
+          <div style="line-height: 1.55">ഡിസംബറിൽ <b>3 വണ്ടി</b> deliver ചെയ്തു.</div>
+          <div style="border: 1px solid #e2e4e8; border-radius: 10px; overflow-x: auto">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+              <thead><tr style="text-align: left; color: #5b6470; background: #f8f9fa"><th style="padding: 8px 10px; font-weight: 500">Job</th><th style="padding: 8px 10px; font-weight: 500">Vehicle</th><th style="padding: 8px 10px; font-weight: 500; text-align: right">Margin</th></tr></thead>
+              <tbody>
+                <tr style="border-top: 1px solid #eef0f2"><td style="padding: 8px 10px">CJ-2026-00007</td><td style="padding: 8px 10px">Food Truck - Veero 10 ft</td><td style="padding: 8px 10px; text-align: right">18%</td></tr>
+                <tr style="border-top: 1px solid #eef0f2"><td style="padding: 8px 10px">CJ-2026-00009</td><td style="padding: 8px 10px">LED Advertising Truck</td><td style="padding: 8px 10px; text-align: right">22%</td></tr>
+                <tr style="border-top: 1px solid #eef0f2"><td style="padding: 8px 10px">CJ-2026-00010</td><td style="padding: 8px 10px">Food Truck - Tata Ace</td><td style="padding: 8px 10px; text-align: right">15%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap"><button style="border: 1px solid #d5d8dd; background: #fff; border-radius: 8px; padding: 7px 12px; font-size: 13px">Open Job Profitability report</button></div>
+        </div>
+      </sc-if>
+    </div>
+
+    <div style="padding: 0 16px 10px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 12px; color: #5b6470">Try:</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <sc-for list="{{ chips }}" as="chip" hint-placeholder-count="4">
+          <button onClick="{{ chip.pick }}" style="border: 1px solid {{ chip.border }}; background: {{ chip.bg }}; color: #1f2328; border-radius: 999px; padding: 6px 12px; font-size: 12px">{{ chip.label }}</button>
+        </sc-for>
+      </div>
+    </div>
+    <div style="padding: 12px 16px 16px; border-top: 1px solid #eef0f2">
+      <div style="border: 1px solid #d5d8dd; border-radius: 12px; padding: 8px; display: flex; align-items: center; gap: 6px">
+        <button aria-label="Attach photo" style="border: 0; background: transparent; color: #5b6470; padding: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5 12.5 21a5 5 0 0 1-7-7L14 5.5a3.5 3.5 0 0 1 5 5L10.5 19a2 2 0 0 1-3-3L15 8.5"/></svg></button>
+        <input aria-label="Message" placeholder="ചോദിക്കൂ… (ഉദാ: ഇന്ന് ഏത് വണ്ടി ready ആകും?)" style="flex: 1; min-width: 0; border: 0; outline: none; font: inherit; font-size: 13px">
+        <button aria-label="Speak" style="border: 0; background: transparent; color: #5b6470; padding: 8px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button aria-label="Send" style="border: 0; background: #1f2328; color: #fff; border-radius: 8px; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </div>
+      <div style="font-size: 11px; color: #5b6470; margin-top: 6px">AI ഒന്നും സ്വയം save ചെയ്യില്ല — ഓരോ മാറ്റവും നിങ്ങൾ confirm ചെയ്യണം.</div>
+    </div>
+  </aside>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { tab: 'status' }; }
+  renderVals() {
+    const tab = this.state.tab;
+    const list = [
+      { id: 'status', label: 'ഈ ജോബ് എവിടെ എത്തി?' },
+      { id: 'estimate', label: 'Estimate ഉണ്ടാക്ക്' },
+      { id: 'photo', label: 'QC photo കയറ്റുക' },
+      { id: 'report', label: 'ഈ മാസം deliver ചെയ്തത്' }
+    ];
+    return {
+      isStatus: tab === 'status',
+      isEstimate: tab === 'estimate',
+      isPhoto: tab === 'photo',
+      isReport: tab === 'report',
+      chips: list.map((c) => ({
+        label: c.label,
+        bg: c.id === tab ? '#f3eefe' : '#ffffff',
+        border: c.id === tab ? '#c9b8f5' : '#d5d8dd',
+        pick: () => this.setState({ tab: c.id })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>
