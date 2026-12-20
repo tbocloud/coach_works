@@ -20,14 +20,35 @@ class CoachWorksDashboard {
 		});
 		this.page.set_primary_action(__("New Job"), () => frappe.new_doc("Coach Job"), "add");
 		this.page.set_secondary_action(__("Refresh"), () => this.refresh(), "refresh");
+		this.$cockpit = $(`<div class="cwd-cockpit"></div>`).appendTo(this.page.main);
 		this.$body = $(`<div class="cwd"></div>`).appendTo(this.page.main);
 		this.add_styles();
+		this.show_cockpit();
 		this.$body.on("click", "[data-route]", (e) => {
 			e.preventDefault();
 			const route = $(e.currentTarget).data("route");
 			frappe.route_options = $(e.currentTarget).data("filters") || null;
 			frappe.set_route(...route);
 		});
+	}
+
+	// The Coach Works cockpit (a Custom HTML Block, see coach_works/dashboards) on top.
+	// It refreshes itself; if it is missing or fails, the page below still works.
+	show_cockpit() {
+		const name = "Coach Works Cockpit";
+		frappe.db
+			.exists("Custom HTML Block", name)
+			.then((found) => found && frappe.model.with_doc("Custom HTML Block", name))
+			.then((block) => {
+				if (!block) return;
+				frappe.create_shadow_element(
+					this.$cockpit[0],
+					block.html,
+					block.style,
+					block.script
+				);
+			})
+			.catch(() => this.$cockpit.remove());
 	}
 
 	refresh() {

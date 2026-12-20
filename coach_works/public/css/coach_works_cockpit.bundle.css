@@ -1,0 +1,5 @@
+/* Pages that show a cockpit use the full page width
+   (the cockpit script tags its host element with .tbo-dash-host). */
+.layout-main:has(.tbo-dash-host) {
+	max-width: none !important;
+}
