@@ -139,12 +139,12 @@ def _count_by(doctype, group_by, filters=None, sum_field=None):
 	readable = _readable_fields(doctype)
 	if group_by not in readable:
 		raise ValueError(f"Cannot group by {group_by}")
-	fields = [group_by, "count(name) as count"]
+	fields = [group_by, {"COUNT": "name", "as": "count"}]
 	if sum_field:
 		df = readable.get(sum_field)
 		if not df or df.fieldtype not in NUMERIC_TYPES:
 			raise ValueError(f"Cannot sum {sum_field}")
-		fields.append(f"sum({sum_field}) as total")
+		fields.append({"SUM": sum_field, "as": "total"})
 	rows = frappe.get_list(
 		doctype,
 		fields=fields,
