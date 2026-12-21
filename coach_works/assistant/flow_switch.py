@@ -12,8 +12,7 @@ import frappe
 
 FLOW_DOCTYPE = "Flow Session"
 SETTINGS = "Coach Works AI Settings"
-CACHE_KEY = "coach_works_assistant:flow_perms"
-BACKUP_FIELD = "flow_perm_backup"
+BACKUP_KEY = "coach_works_flow_perm_backup"
 # Fields of a Custom DocPerm row that are not part of the permission itself
 ROW_META = {"name", "owner", "creation", "modified", "modified_by", "docstatus", "idx", "doctype"}
 LAUNCHER_TAG = re.compile(
@@ -28,14 +27,19 @@ def _rows() -> list[dict]:
 
 
 def get_backup() -> dict | None:
-	"""The saved state from before Flow was switched off, or None while Flow is on."""
-	raw = frappe.db.get_single_value(SETTINGS, BACKUP_FIELD) or frappe.cache.get_value(CACHE_KEY)
+	"""The saved state from before Flow was switched off, or None while Flow is on.
+
+	A stored value that cannot be read still counts as "off" (an empty dict), so enabling never
+	snapshots our own read=0 rows as if they were the originals."""
+	# Read the row itself, not the cached defaults, so a rolled-back write is never seen
+	raw = frappe.db.get_value("DefaultValue", {"parent": "__global", "defkey": BACKUP_KEY}, "defvalue")
 	if not raw:
 		return None
 	try:
 		return json.loads(raw)
 	except ValueError:
-		return None
+		frappe.logger().error("coach_works flow permission backup is not valid JSON")
+		return {}
 
 
 def is_off() -> bool:
@@ -43,12 +47,8 @@ def is_off() -> bool:
 
 
 def _save_backup(backup: dict | None):
-	raw = json.dumps(backup, default=str) if backup is not None else None
-	frappe.db.set_single_value(SETTINGS, BACKUP_FIELD, raw, update_modified=False)
-	if raw:
-		frappe.cache.set_value(CACHE_KEY, raw)
-	else:
-		frappe.cache.delete_value(CACHE_KEY)
+	# tabDefaultValue is transactional and no form posts it, unlike a field on the settings
+	frappe.db.set_global(BACKUP_KEY, json.dumps(backup, default=str) if backup is not None else None)
 
 
 def apply(enabled) -> None:
@@ -73,26 +73,46 @@ def _switch_off():
 	setup_custom_perms(FLOW_DOCTYPE)
 	for row in _rows():
 		if row.read:
-			frappe.db.set_value("Custom DocPerm", row.name, "read", 0, update_modified=False)
+			doc = frappe.get_doc("Custom DocPerm", row.name)
+			doc.read = 0
+			doc.save(ignore_permissions=True)
 
 
 def _restore():
 	backup = get_backup()
 	if backup is None:
 		return
+	if not backup:
+		# unreadable backup: changing permissions from it could only make things worse
+		return
 	saved = {row["name"]: row for row in backup.get("rows") or []} if backup.get("had_custom") else {}
+	columns = {df.fieldname for df in frappe.get_meta("Custom DocPerm").fields} | {
+		"parent",
+		"parenttype",
+		"parentfield",
+	}
 	for row in _rows():
 		if row.name not in saved:
 			frappe.delete_doc("Custom DocPerm", row.name, ignore_permissions=True, force=True)
 	for name, row in saved.items():
-		values = {k: v for k, v in row.items() if k not in ROW_META}
+		values = {k: v for k, v in row.items() if k not in ROW_META and k in columns}
 		if frappe.db.exists("Custom DocPerm", name):
-			frappe.db.set_value("Custom DocPerm", name, values, update_modified=False)
+			doc = frappe.get_doc("Custom DocPerm", name)
+			doc.update(values)
+			doc.save(ignore_permissions=True)
 		else:
 			frappe.get_doc({**values, "doctype": "Custom DocPerm", "name": name}).insert(
 				ignore_permissions=True, set_name=name
 			)
 	_save_backup(None)
+
+
+def restore_all():
+	"""before_uninstall: give Flow its permissions back. Never raises, so uninstall goes on."""
+	try:
+		apply(False)
+	except Exception:
+		frappe.logger().error("coach_works could not restore Flow permissions", exc_info=True)
 
 
 def extend_bootinfo(bootinfo):
@@ -109,8 +129,11 @@ def after_request(response, request):
 	"""Take Flow's launcher script out of desk pages for Administrator, who bypasses permissions."""
 	try:
 		if (
-			response.status_code != 200
+			getattr(request, "method", "GET") != "GET"
+			or response.status_code != 200
 			or response.mimetype != "text/html"
+			or response.direct_passthrough
+			or response.is_streamed
 			or frappe.session.user != "Administrator"
 			or not frappe.get_cached_doc(SETTINGS).enabled
 		):

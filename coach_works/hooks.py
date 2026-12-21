@@ -43,6 +43,7 @@ override_whitelisted_methods = {
 	"frappe.desk.desktop.get_desktop_page": "coach_works.dashboards.cockpit.get_desktop_page",
 }
 
+before_uninstall = "coach_works.assistant.flow_switch.restore_all"
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 

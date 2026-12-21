@@ -91,3 +91,47 @@ class TestFlowSwitch(ERPNextTestSuite):
 		self.settings.enabled = 0
 		self.settings.save()
 		self.assertTrue(self.can_read())
+
+	def test_stale_settings_save_keeps_backup(self):
+		before = snapshot()
+		self.settings.enabled = 1
+		self.settings.save()
+		frappe.clear_cache()
+		stale = frappe.get_doc("Coach Works AI Settings")
+		stale.daily_limit = 40
+		stale.save()
+		again = frappe.get_doc("Coach Works AI Settings")
+		again.enabled = 1
+		again.save()
+		self.assertFalse(self.can_read())
+		again.reload()
+		again.enabled = 0
+		again.save()
+		self.assertEqual(snapshot(), before)
+		self.assertTrue(self.can_read())
+
+	def test_before_uninstall_restores(self):
+		before = snapshot()
+		flow_switch.apply(True)
+		self.assertFalse(self.can_read())
+		flow_switch.restore_all()
+		self.assertEqual(snapshot(), before)
+		self.assertTrue(self.can_read())
+
+	def test_malformed_backup_is_not_snapshotted_again(self):
+		flow_switch.apply(True)
+		frappe.db.set_global(flow_switch.BACKUP_KEY, "{not json")
+		flow_switch.apply(True)
+		self.assertEqual(frappe.db.get_global(flow_switch.BACKUP_KEY), "{not json")
+		self.assertFalse(self.can_read())
+		frappe.db.set_global(flow_switch.BACKUP_KEY, None)
+
+	def test_after_request_skips_streamed_and_non_get(self):
+		self.settings.enabled = 1
+		self.settings.save()
+		response = Response(PAGE, status=200, mimetype="text/html")
+		flow_switch.after_request(response, type("Req", (), {"method": "POST"})())
+		self.assertEqual(response.get_data(as_text=True), PAGE)
+		streamed = Response(iter([PAGE]), status=200, mimetype="text/html")
+		flow_switch.after_request(streamed, None)
+		self.assertTrue(streamed.is_streamed)
