@@ -24,7 +24,7 @@ def get_dashboard_data(company: str | None = None) -> dict:
 
 	open_jobs = frappe.get_list(
 		"Coach Job",
-		filters={"status": "Open"},
+		filters=with_company({"status": "Open"}, company),
 		fields=[
 			"name",
 			"title",
