@@ -162,11 +162,8 @@ def get_jobs(filters) -> list:
 	if filters.get("job_type"):
 		conditions["job_type"] = filters.job_type
 	if filters.get("from_date") and filters.get("to_date"):
-		# creation is a datetime: the whole of the last day counts
-		conditions["creation"] = [
-			"between",
-			[getdate(filters.from_date), add_days(getdate(filters.to_date), 1)],
-		]
+		# frappe widens a date-only upper bound on creation to the end of that day
+		conditions["creation"] = ["between", [getdate(filters.from_date), getdate(filters.to_date)]]
 	elif filters.get("from_date"):
 		conditions["creation"] = [">=", getdate(filters.from_date)]
 	elif filters.get("to_date"):
