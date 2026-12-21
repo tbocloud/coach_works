@@ -3,7 +3,7 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import nowdate
 
-from coach_works.services.production import get_start_plan, get_stores, start_work
+from coach_works.services.production import get_start_plan, get_stores, get_wip, start_work
 from coach_works.tests.factory import (
 	COMPANY,
 	make_coach_job,
@@ -103,6 +103,30 @@ class TestProductionCompany(ERPNextTestSuite):
 		)
 		self.assertFalse(frappe.db.exists("Work Order", {"coach_job": job.name}))
 		self.assertFalse(frappe.db.get_value("Coach Job", job.name, "project"))
+
+	def test_get_start_plan_without_work_store_does_not_throw(self):
+		job = self.accepted_job_b()
+		plan = get_start_plan(job.name)
+		self.assertIsNone(plan[0]["wip_warehouse"])
+		self.assertIn("Choose the work store", plan[0]["note"])
+		self.assertIsNone(get_wip(self.other, WORKSTATION))
+		self.add_work_store()
+		self.assertEqual(get_wip(self.other, WORKSTATION), self.wip_b)
+
+	def test_start_work_refuses_a_picked_foreign_wip(self):
+		job = self.accepted_job_b()
+		plan = [
+			{
+				"idx": 1,
+				"operation": "Fabrication",
+				"workstation": WORKSTATION,
+				"wip_warehouse": "Work In Progress - _TC",
+			}
+		]
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			start_work(job.name, plan, self.store_b)
+		self.assertIn("cannot be used as the work store of Fabrication", str(ctx.exception))
+		self.assertFalse(frappe.db.exists("Work Order", {"coach_job": job.name}))
 
 	def test_get_stores_per_job(self):
 		job_a = make_coach_job()

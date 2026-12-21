@@ -39,9 +39,9 @@ def _stores_of(company: str, default_store: str | None, rows) -> list[str]:
 	return stores
 
 
-def wip_for(company: str, workstation: str | None) -> str | None:
+def find_wip(company: str, workstation: str | None) -> str | None:
 	"""The WIP warehouse of `workstation` for `company`: its Work Stores row, else the
-	workstation's own warehouse when that belongs to `company`."""
+	workstation's own warehouse when that belongs to `company`; None when there is neither."""
 	if not workstation:
 		return None
 	settings = frappe.get_cached_doc("Coach Works Settings")
@@ -51,7 +51,27 @@ def wip_for(company: str, workstation: str | None) -> str | None:
 	warehouse = frappe.db.get_value("Workstation", workstation, "warehouse")
 	if warehouse and frappe.db.get_value("Warehouse", warehouse, "company") == company:
 		return warehouse
-	frappe.throw(_("Set the work store of {0} for {1} in Coach Works Settings.").format(workstation, company))
+	return None
+
+
+def wip_for(company: str, workstation: str | None) -> str | None:
+	"""As find_wip, but refuses when a workstation has no work store for `company`."""
+	if not workstation:
+		return None
+	warehouse = find_wip(company, workstation)
+	if not warehouse:
+		frappe.throw(
+			_("Set the work store of {0} for {1} in Coach Works Settings.").format(workstation, company)
+		)
+	return warehouse
+
+
+def has_company_settings(company: str | None) -> bool:
+	"""Whether `get_company_settings(company)` would answer instead of refusing."""
+	if not company:
+		return False
+	settings = frappe.get_cached_doc("Coach Works Settings")
+	return any(r.company == company for r in settings.company_stores) or company == settings.company
 
 
 def job_company(job: str | Document) -> str:

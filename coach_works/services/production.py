@@ -13,7 +13,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_datetime, now_datetime
 
 from coach_works.services import subcontract
-from coach_works.services.company import get_company_settings, job_company, wip_for
+from coach_works.services.company import find_wip, get_company_settings, job_company, wip_for
 from coach_works.services.estimate import first_operation_warning, require_subcontract_suppliers
 from coach_works.services.items import ensure_job_item
 from coach_works.services.projects import ensure_project
@@ -51,7 +51,7 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 			"idx": op.idx,
 			"operation": op.operation,
 			"workstation": op.workstation,
-			"wip_warehouse": wip_for(job_doc.company, op.workstation),
+			"wip_warehouse": find_wip(job_doc.company, op.workstation),
 			"execution": op.execution or IN_HOUSE,
 			"supplier": op.supplier,
 			"subcontract_rate": flt(op.subcontract_rate) if show_rates else None,
@@ -60,7 +60,17 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 	]
 	# the dialog shows this above the table: Start would be refused
 	rows[0]["warning"] = first_operation_warning(doc)
+	for row in rows:
+		if row["workstation"] and not row["wip_warehouse"]:
+			row["note"] = _("Choose the work store for {0}.").format(row["operation"])
 	return rows
+
+
+@frappe.whitelist()
+def get_wip(company: str, workstation: str | None = None) -> str | None:
+	"""The work store a dialog fills in for `workstation` in `company`; None when there is none."""
+	frappe.has_permission("Coach Job", "read", throw=True)
+	return find_wip(company, workstation)
 
 
 @frappe.whitelist()
@@ -310,14 +320,9 @@ def _apply_plan(doc, plan: list, company: str) -> list[Step]:
 				_("Row {0}: choose where {1} will be done").format(op.idx, frappe.bold(op.operation)),
 				title=_("Workstation missing"),
 			)
-		# refuses a workstation that has no work store for this company, before anything is made
-		wip = wip_for(company, op.workstation)
-		wip = row.get("wip_warehouse") or wip
-		if not wip:
-			frappe.throw(
-				_("Row {0}: choose the work store for {1}").format(op.idx, frappe.bold(op.operation)),
-				title=_("Work store missing"),
-			)
+		# a picked store is checked against the company later; with none, the workstation must have one
+		# for this company, or this refuses before anything is made
+		wip = row.get("wip_warehouse") or wip_for(company, op.workstation)
 		steps.append(
 			Step(
 				idx=op.idx,

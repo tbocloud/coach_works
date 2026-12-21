@@ -193,13 +193,12 @@ Object.assign(coach_works.job_card, {
 					onchange: async () => {
 						const workstation = dialog.get_value("workstation");
 						if (!workstation) return;
-						const { message } = await frappe.db.get_value(
-							"Workstation",
-							workstation,
-							"warehouse"
-						);
-						if (message && message.warehouse) {
-							dialog.set_value("wip_warehouse", message.warehouse);
+						const { message } = await frappe.call({
+							method: `${this.METHODS}.get_wip`,
+							args: { company: frm.doc.company, workstation },
+						});
+						if (message) {
+							dialog.set_value("wip_warehouse", message);
 						}
 					},
 				},
