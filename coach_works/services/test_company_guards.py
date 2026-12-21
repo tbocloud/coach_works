@@ -4,8 +4,9 @@ from erpnext.tests.utils import ERPNextTestSuite
 from coach_works.events import sales_order_on_submit
 from coach_works.job_work.report.job_profitability import job_profitability
 from coach_works.services.company import find_wip, has_company_settings
+from coach_works.services.production import get_wip
 from coach_works.services.projects import ensure_project
-from coach_works.services.selling import accept_quotation, make_quotation
+from coach_works.services.selling import accept_quotation, make_quotation, reject_quotation
 from coach_works.tests.factory import (
 	COMPANY,
 	make_coach_job,
@@ -115,3 +116,30 @@ class TestCompanyGuards(ERPNextTestSuite):
 			names = {row.name for row in job_profitability.get_jobs(frappe._dict(filters))}
 			self.assertNotIn(job_b.name, names)
 		self.assertIn(job_a.name, {row.name for row in job_profitability.get_jobs(frappe._dict())})
+
+	def test_a_mismatched_quotation_can_still_be_rejected(self):
+		job = make_coach_job()
+		estimate = make_estimate(job.name)
+		quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
+		quotation.submit()
+		job.reload()
+		job.company = self.other
+		job.save()
+		reject_quotation(quotation.name, "Wrong company")
+		self.assertEqual(frappe.db.get_value("Build Estimate", estimate.name, "status"), "Rejected")
+
+	def test_profitability_to_date_excludes_the_next_day(self):
+		on_to_date = self.job_with_project()
+		next_day = self.job_with_project()
+		frappe.db.set_value("Coach Job", on_to_date.name, "creation", "2020-01-02 12:00:00")
+		frappe.db.set_value("Coach Job", next_day.name, "creation", "2020-01-03 00:30:00")
+		filters = frappe._dict(from_date="2020-01-01", to_date="2020-01-02")
+		names = {row.name for row in job_profitability.get_jobs(filters)}
+		self.assertIn(on_to_date.name, names)
+		self.assertNotIn(next_day.name, names)
+
+	def test_worker_can_ask_for_a_work_store(self):
+		user = make_user("worker.wip@example.com", ["Coach Worker"])
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(user)
+		self.assertIsNone(get_wip(self.other, "Does Not Matter"))

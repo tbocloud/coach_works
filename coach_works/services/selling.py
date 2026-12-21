@@ -120,7 +120,7 @@ def _move_job_to_quoted(job) -> None:
 	advance_stage(job, "Quoted")
 
 
-def _quotation_context(quotation: str):
+def _quotation_context(quotation: str, check_company: bool = True):
 	"""The submitted Quotation, its Build Estimate and its Coach Job; refuses anything else."""
 	doc = frappe.get_doc("Quotation", quotation)
 	doc.check_permission("read")
@@ -130,7 +130,8 @@ def _quotation_context(quotation: str):
 		frappe.throw(_("This quotation was not made from a job estimate."), title=_("Not a job quotation"))
 	estimate = frappe.get_doc("Build Estimate", doc.build_estimate)
 	job = frappe.get_doc("Coach Job", doc.coach_job)
-	refuse_other_company(doc.company, job)
+	if check_company:
+		refuse_other_company(doc.company, job)
 	return doc, estimate, job
 
 
@@ -379,7 +380,7 @@ def reject_quotation(quotation: str, reason: str) -> None:
 	reason = (reason or "").strip()
 	if not reason:
 		frappe.throw(_("Write why the quotation was rejected."), title=_("Reason missing"))
-	doc, estimate, _job = _quotation_context(quotation)
+	doc, estimate, _job = _quotation_context(quotation, check_company=False)
 	estimate.check_permission("write")
 	if estimate.status != "Quoted":
 		frappe.throw(
