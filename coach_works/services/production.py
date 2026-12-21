@@ -69,7 +69,9 @@ def get_start_plan(job: str, estimate: str | None = None) -> list[dict]:
 @frappe.whitelist()
 def get_wip(company: str, workstation: str | None = None) -> str | None:
 	"""The work store a dialog fills in for `workstation` in `company`; None when there is none."""
-	frappe.has_permission("Coach Job", "read", throw=True)
+	# a worker changing the place of a Job Card has no read on Coach Job; the answer is only a warehouse name
+	if not (frappe.has_permission("Job Card", "read") or frappe.has_permission("Workstation", "read")):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	return find_wip(company, workstation)
 
 
