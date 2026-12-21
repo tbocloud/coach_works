@@ -6,11 +6,12 @@ from erpnext.tests.utils import ERPNextTestSuite
 from coach_works.services.delivery import deliver, make_invoice
 from coach_works.services.items import ensure_job_item
 from coach_works.services.quality import start_qc
-from coach_works.services.warranty import close_warranty_job
+from coach_works.services.warranty import close_warranty_job, is_write_off
 from coach_works.setup import qc_templates
 from coach_works.tests.factory import (
 	enable_perpetual_inventory,
 	finish_job,
+	make_company,
 	make_expense_account,
 	make_ordered_job,
 	make_warranty_job,
@@ -115,6 +116,14 @@ class TestWarranty(ERPNextTestSuite):
 			),
 			1,
 		)
+
+	def test_is_write_off_false_for_company_without_settings(self):
+		# a cancel hook must never be blocked by a company that has no Coach Works settings
+		other = make_company("_Test Coach Company C", "_TCC")
+		entry = frappe._dict(purpose="Material Issue", coach_job=self.job.name, company=other, items=[])
+		frappe.local.message_log = []
+		self.assertFalse(is_write_off(entry))
+		self.assertEqual(frappe.local.message_log, [])
 
 	def test_close_needs_qc_pass(self):
 		finish_job(self.job.name)

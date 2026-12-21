@@ -245,7 +245,10 @@ Object.assign(coach_works.coach_job, {
 				args: { job: frm.doc.name, estimate },
 				freeze: true,
 			}),
-			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
+			frappe.call({
+				method: `${this.PRODUCTION_METHODS}.get_stores`,
+				args: { job: frm.doc.name },
+			}),
 		]).then((replies) => replies.map((r) => r.message));
 
 		const dialog = new frappe.ui.Dialog({
@@ -283,7 +286,7 @@ Object.assign(coach_works.coach_job, {
 							in_list_view: 1,
 							columns: 2,
 							onchange() {
-								coach_works.coach_job.fill_wip(dialog, this.doc);
+								coach_works.coach_job.fill_wip(dialog, this.doc, frm.doc.company);
 							},
 						},
 						{
@@ -294,7 +297,9 @@ Object.assign(coach_works.coach_job, {
 							reqd: 1,
 							in_list_view: 1,
 							columns: 2,
-							get_query: () => ({ filters: { is_group: 0 } }),
+							get_query: () => ({
+								filters: { is_group: 0, company: frm.doc.company },
+							}),
 						},
 						{
 							fieldtype: "Select",
@@ -354,7 +359,10 @@ Object.assign(coach_works.coach_job, {
 				args: { job: frm.doc.name },
 				freeze: true,
 			}),
-			frappe.call({ method: `${this.PRODUCTION_METHODS}.get_stores` }),
+			frappe.call({
+				method: `${this.PRODUCTION_METHODS}.get_stores`,
+				args: { job: frm.doc.name },
+			}),
 		]).then((replies) => replies.map((r) => r.message));
 
 		if (!plan.length) {
@@ -461,13 +469,15 @@ Object.assign(coach_works.coach_job, {
 		return html;
 	},
 
-	async fill_wip(dialog, row) {
+	// the work store of the place, for the job's company; blank when it has none (the user picks one)
+	async fill_wip(dialog, row, company) {
 		if (!row || !row.workstation) return;
-		const { message } = await frappe.db.get_value("Workstation", row.workstation, "warehouse");
-		if (message && message.warehouse) {
-			row.wip_warehouse = message.warehouse;
-			dialog.fields_dict.plan.grid.refresh();
-		}
+		const { message } = await frappe.call({
+			method: `${this.PRODUCTION_METHODS}.get_wip`,
+			args: { company, workstation: row.workstation },
+		});
+		row.wip_warehouse = message || "";
+		dialog.fields_dict.plan.grid.refresh();
 	},
 
 	add_job_buttons(frm) {

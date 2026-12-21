@@ -14,6 +14,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, today
 
+from coach_works.services.company import get_company_settings, has_company_settings
 from coach_works.services.delivery import (
 	DELIVERED_STAGE,
 	READY_STAGE,
@@ -42,7 +43,8 @@ def close_warranty_job(job: str) -> str:
 		)
 	refuse_without_qc_pass(job_doc.name)
 
-	settings = frappe.get_single("Coach Works Settings")
+	company = job_doc.company
+	settings = get_company_settings(company)
 	if not settings.warranty_expense_account:
 		frappe.throw(
 			_("Set the Warranty Expense Account in Coach Works Settings first."), title=_("Settings missing")
@@ -51,7 +53,6 @@ def close_warranty_job(job: str) -> str:
 		frappe.throw(
 			_("Set the finished goods store in Coach Works Settings first."), title=_("Settings missing")
 		)
-	company = settings.company or frappe.defaults.get_user_default("Company")
 	if not erpnext.is_perpetual_inventory_enabled(company):
 		# without it a Material Issue posts no accounting entry, so nothing would be written off
 		frappe.throw(
@@ -176,7 +177,11 @@ def is_write_off(entry) -> bool:
 		return False
 	if frappe.db.get_value("Coach Job", entry.coach_job, "job_type") != WARRANTY:
 		return False
-	account = frappe.db.get_single_value("Coach Works Settings", "warranty_expense_account")
+	company = entry.get("company") or frappe.db.get_value("Coach Job", entry.coach_job, "company")
+	# checked here, not caught: get_company_settings throws, and a throw leaves a popup behind
+	if not has_company_settings(company):
+		return False  # a company with no Coach Works settings has no write-off; never block a cancel
+	account = get_company_settings(company).warranty_expense_account
 	return bool(account) and any(row.expense_account == account for row in entry.items)
 
 

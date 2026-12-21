@@ -59,11 +59,7 @@ def make_quotation(estimate: str) -> str:
 	require_body_work_line(doc)
 
 	job = frappe.get_doc("Coach Job", doc.coach_job)
-	company = frappe.db.get_single_value(
-		"Coach Works Settings", "company"
-	) or frappe.defaults.get_user_default("Company")
-	if not company:
-		frappe.throw(_("Set the company in Coach Works Settings first"), title=_("Settings missing"))
+	company = job.company
 
 	quotation = frappe.new_doc("Quotation")
 	quotation.update(
@@ -124,7 +120,7 @@ def _move_job_to_quoted(job) -> None:
 	advance_stage(job, "Quoted")
 
 
-def _quotation_context(quotation: str):
+def _quotation_context(quotation: str, check_company: bool = True):
 	"""The submitted Quotation, its Build Estimate and its Coach Job; refuses anything else."""
 	doc = frappe.get_doc("Quotation", quotation)
 	doc.check_permission("read")
@@ -134,7 +130,20 @@ def _quotation_context(quotation: str):
 		frappe.throw(_("This quotation was not made from a job estimate."), title=_("Not a job quotation"))
 	estimate = frappe.get_doc("Build Estimate", doc.build_estimate)
 	job = frappe.get_doc("Coach Job", doc.coach_job)
+	if check_company:
+		refuse_other_company(doc.company, job)
 	return doc, estimate, job
+
+
+def refuse_other_company(company: str, job, what: str = "quotation") -> None:
+	"""A quotation or order of another company cannot become the job's order."""
+	if company != job.company:
+		message = (
+			_("This quotation is for {0}, but the job is in {1}.")
+			if what == "quotation"
+			else _("This order is for {0}, but the job is in {1}.")
+		)
+		frappe.throw(message.format(company, job.company), title=_("Wrong company"))
 
 
 def _existing_order(job_name: str) -> str | None:
@@ -371,7 +380,7 @@ def reject_quotation(quotation: str, reason: str) -> None:
 	reason = (reason or "").strip()
 	if not reason:
 		frappe.throw(_("Write why the quotation was rejected."), title=_("Reason missing"))
-	doc, estimate, _job = _quotation_context(quotation)
+	doc, estimate, _job = _quotation_context(quotation, check_company=False)
 	estimate.check_permission("write")
 	if estimate.status != "Quoted":
 		frappe.throw(

@@ -20,6 +20,14 @@ class CoachWorksDashboard {
 		});
 		this.page.set_primary_action(__("New Job"), () => frappe.new_doc("Coach Job"), "add");
 		this.page.set_secondary_action(__("Refresh"), () => this.refresh(), "refresh");
+		this.company_field = this.page.add_field({
+			fieldname: "company",
+			label: __("Company"),
+			fieldtype: "Link",
+			options: "Company",
+			default: frappe.defaults.get_user_default("Company"),
+			change: () => this.refresh(),
+		});
 		this.$cockpit = $(`<div class="cwd-cockpit"></div>`).appendTo(this.page.main);
 		this.$body = $(`<div class="cwd"></div>`).appendTo(this.page.main);
 		this.add_styles();
@@ -52,9 +60,14 @@ class CoachWorksDashboard {
 	}
 
 	refresh() {
-		frappe.call("coach_works.api.get_dashboard_data").then(({ message }) => {
-			if (message) this.render(message);
-		});
+		frappe
+			.call({
+				method: "coach_works.api.get_dashboard_data",
+				args: { company: this.company_field.get_value() || null },
+			})
+			.then(({ message }) => {
+				if (message) this.render(message);
+			});
 	}
 
 	render(d) {

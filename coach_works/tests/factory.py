@@ -15,6 +15,23 @@ from coach_works.install import BUILD_ITEM_GROUP, sync_item_group
 COMPANY = "_Test Company"
 
 
+def make_company(name: str, abbr: str) -> str:
+	"""An Indian company with the standard chart of accounts and default accounts; found again by name."""
+	if not frappe.db.exists("Company", name):
+		frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": name,
+				"abbr": abbr,
+				"country": "India",
+				"default_currency": "INR",
+				"create_chart_of_accounts_based_on": "Standard Template",
+				"chart_of_accounts": "Standard",
+			}
+		).insert()
+	return name
+
+
 def make_workstation(name: str, warehouse: str, hour_rate: float = 100) -> str:
 	if not frappe.db.exists("Workstation", name):
 		doc = frappe.get_doc(
@@ -139,6 +156,8 @@ def make_coach_job(do_not_save: bool = False, **kwargs):
 	if job_type != "Job Work" and "customer_vehicle" not in kwargs:
 		values["customer_vehicle"] = make_customer_vehicle(customer)
 	values.update(kwargs)
+	# pass company=None to let the job pick its own default
+	values.setdefault("company", COMPANY)
 	doc = frappe.get_doc(values)
 	return doc if do_not_save else doc.insert()
 
