@@ -64,3 +64,12 @@ class TestCoachJobCompany(ERPNextTestSuite):
 		job = make_coach_job(company=COMPANY_B)
 		estimate = make_estimate(job.name)
 		self.assertEqual(estimate.company, COMPANY_B)
+
+	def test_warranty_job_refuses_another_company(self):
+		make_company(COMPANY_B, "_TCB")
+		original = make_coach_job(company=COMPANY)
+		warranty = make_warranty_job(original, with_estimate=False)
+		warranty.company = COMPANY_B
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			warranty.save()
+		self.assertIn("A warranty job must be in the same company as", str(ctx.exception))

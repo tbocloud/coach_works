@@ -93,6 +93,14 @@ class CoachJob(Document):
 			)
 		if self.original_job == self.name:
 			frappe.throw(_("A job cannot be its own original job"))
+		original_company = frappe.db.get_value("Coach Job", self.original_job, "company")
+		if original_company and self.company != original_company:
+			frappe.throw(
+				_("A warranty job must be in the same company as {0}.").format(
+					frappe.bold(self.original_job)
+				),
+				title=_("Wrong company"),
+			)
 		if self.job_type == "Warranty Service" and (
 			self.is_new() or self.has_value_changed("original_job") or self.has_value_changed("job_type")
 		):

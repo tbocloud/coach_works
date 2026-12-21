@@ -32,6 +32,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, nowdate
 
+from coach_works.services.company import job_company
+
 SERVICE_ITEM = "Subcontract - {0}"
 BY_BOM = "BOM"
 COACH_ROLES = {"Coach Supervisor", "Coach Office", "Coach Manager"}
@@ -189,6 +191,7 @@ def create_orders(job: str, work_order: str, rows: list[dict]) -> list[str]:
 	from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 
 	project = frappe.db.get_value("Work Order", work_order, "project")
+	company = job_company(job)
 	cards = {
 		cint(card.operation_row_id): card
 		for card in frappe.get_all(
@@ -214,6 +217,7 @@ def create_orders(job: str, work_order: str, rows: list[dict]) -> list[str]:
 		po.update(
 			{
 				"supplier": row["supplier"],
+				"company": company,
 				"coach_job": job,
 				"project": project,
 				"transaction_date": nowdate(),

@@ -59,11 +59,7 @@ def make_quotation(estimate: str) -> str:
 	require_body_work_line(doc)
 
 	job = frappe.get_doc("Coach Job", doc.coach_job)
-	company = frappe.db.get_single_value(
-		"Coach Works Settings", "company"
-	) or frappe.defaults.get_user_default("Company")
-	if not company:
-		frappe.throw(_("Set the company in Coach Works Settings first"), title=_("Settings missing"))
+	company = job.company
 
 	quotation = frappe.new_doc("Quotation")
 	quotation.update(
