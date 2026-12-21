@@ -16,9 +16,9 @@ WARRANTY = "Warranty Service"
 
 @frappe.whitelist()
 def get_dashboard_data(company: str | None = None) -> dict:
-	"""The dashboard numbers of `company`; with none given, of the user's default company, else of all."""
+	"""The dashboard numbers of `company`; with none given (an empty Company field), of all companies."""
 	frappe.has_permission("Coach Job", "read", throw=True)
-	company = company or frappe.defaults.get_user_default("Company")
+	company = company or None
 	today = getdate(nowdate())
 	month_start = get_first_day(today)
 

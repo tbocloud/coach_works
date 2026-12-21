@@ -121,7 +121,9 @@ class TestWarranty(ERPNextTestSuite):
 		# a cancel hook must never be blocked by a company that has no Coach Works settings
 		other = make_company("_Test Coach Company C", "_TCC")
 		entry = frappe._dict(purpose="Material Issue", coach_job=self.job.name, company=other, items=[])
+		frappe.local.message_log = []
 		self.assertFalse(is_write_off(entry))
+		self.assertEqual(frappe.local.message_log, [])
 
 	def test_close_needs_qc_pass(self):
 		finish_job(self.job.name)
