@@ -43,10 +43,10 @@ def money_hidden(user=None) -> bool:
 	return coach_roles(user) == {"Coach Supervisor"} and "System Manager" not in frappe.get_roles(user)
 
 
-def _readable_fields(doctype: str) -> dict:
+def _readable_fields(doctype: str, parenttype: str | None = None) -> dict:
 	"""fieldname -> docfield for fields the session user may read."""
 	meta = frappe.get_meta(doctype)
-	levels = meta.get_permlevel_access("read")
+	levels = meta.get_permlevel_access("read", parenttype=parenttype)
 	hide_money = money_hidden()
 	out = {}
 	for df in meta.fields:
@@ -76,7 +76,7 @@ def _describe_doctype(doctype):
 		{"fieldname": f.fieldname, "label": f.label, "type": f.fieldtype, "options": f.options}
 		for f in _readable_fields(doctype).values()
 	]
-	return {"doctype": doctype, "label": doctype, "fields": fields}
+	return {"doctype": doctype, "label": frappe.get_meta(doctype).get_label(), "fields": fields}
 
 
 def _default_fields(doctype: str, readable: dict) -> list:
@@ -92,6 +92,43 @@ def _default_fields(doctype: str, readable: dict) -> list:
 	return seen
 
 
+def _check_filters(doctype: str, filters, readable: dict):
+	"""Normalise filters to [doctype, field, operator, value] lists and check every field is readable."""
+	if not filters:
+		return None
+	if isinstance(filters, str):
+		filters = json.loads(filters)
+	rows = []
+	if isinstance(filters, dict):
+		for field, cond in filters.items():
+			if isinstance(cond, list | tuple):
+				if len(cond) != 2:
+					raise ValueError(f"Cannot filter on {field}")
+				rows.append([doctype, field, cond[0], cond[1]])
+			else:
+				rows.append([doctype, field, "=", cond])
+	elif isinstance(filters, list | tuple):
+		for f in filters:
+			if not isinstance(f, list | tuple) or len(f) not in (3, 4):
+				raise ValueError("Cannot filter on this condition")
+			rows.append([doctype, *f] if len(f) == 3 else list(f))
+	else:
+		raise ValueError("Cannot filter on this condition")
+
+	meta = frappe.get_meta(doctype)
+	for dt, field, _op, _value in rows:
+		if dt == doctype:
+			allowed = readable
+		else:
+			table = next((t for t in meta.get_table_fields() if t.options == dt), None)
+			if not table or table.fieldname not in readable:
+				raise ValueError(f"Cannot filter on {field}")
+			allowed = _readable_fields(dt, parenttype=doctype)
+		if not isinstance(field, str) or field not in allowed:
+			raise ValueError(f"Cannot filter on {field}")
+	return rows
+
+
 def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 	_check_read(doctype)
 	readable = _readable_fields(doctype)
@@ -100,7 +137,11 @@ def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 		limit = max(1, min(int(limit or 20), MAX_LIMIT))
 	except (TypeError, ValueError):
 		limit = 20
-	kwargs = {"fields": fields, "filters": filters or None, "limit_page_length": limit}
+	kwargs = {
+		"fields": fields,
+		"filters": _check_filters(doctype, filters, readable),
+		"limit_page_length": limit,
+	}
 	if order_by:
 		parts = str(order_by).split()
 		if (
@@ -120,16 +161,14 @@ def _get_record(doctype, name):
 	doc = frappe.get_doc(doctype, name)
 	readable = _readable_fields(doctype)
 	data = doc.as_dict(no_nulls=True)
-	out = {}
 	meta = frappe.get_meta(doctype)
-	for key, value in data.items():
-		if key in readable:
-			out[key] = value
+	table_names = {df.fieldname for df in meta.get_table_fields()}
+	out = {k: v for k, v in data.items() if k in readable and k not in table_names}
 	for df in meta.get_table_fields():
 		rows = data.get(df.fieldname) or []
-		if len(rows) > MAX_CHILD_ROWS:
+		if df.fieldname not in readable or len(rows) > MAX_CHILD_ROWS:
 			continue
-		child_readable = _readable_fields(df.options)
+		child_readable = _readable_fields(df.options, parenttype=doctype)
 		out[df.fieldname] = [{k: v for k, v in row.items() if k in child_readable} for row in rows]
 	return out
 
@@ -148,7 +187,7 @@ def _count_by(doctype, group_by, filters=None, sum_field=None):
 	rows = frappe.get_list(
 		doctype,
 		fields=fields,
-		filters=filters or None,
+		filters=_check_filters(doctype, filters, readable),
 		group_by=group_by,
 		limit_page_length=MAX_LIMIT,
 	)
@@ -249,17 +288,29 @@ def schemas(user=None) -> list:
 
 
 def _dump(result) -> str:
-	text = json.dumps(result, default=str, ensure_ascii=False)
+	def dumps(value):
+		return json.dumps(value, default=str, ensure_ascii=False)
+
+	text = dumps(result)
 	if len(text) <= MAX_RESULT_CHARS:
 		return text
 	if isinstance(result, list):
 		rows = list(result)
 		while rows:
 			rows.pop()
-			text = json.dumps({"truncated": True, "rows": rows}, default=str, ensure_ascii=False)
+			text = dumps({"rows": rows, "truncated": True})
 			if len(text) <= MAX_RESULT_CHARS:
 				return text
-	return json.dumps({"truncated": True, "partial": text[: MAX_RESULT_CHARS - 100]}, ensure_ascii=False)
+		return dumps({"rows": [], "truncated": True})
+	if isinstance(result, dict):
+		kept = dict(result)
+		while kept:
+			biggest = max(kept, key=lambda k: len(dumps(kept[k])))
+			kept.pop(biggest)
+			text = dumps({**kept, "truncated": True})
+			if len(text) <= MAX_RESULT_CHARS:
+				return text
+	return dumps({"truncated": True})
 
 
 def run(name: str, arguments) -> str:

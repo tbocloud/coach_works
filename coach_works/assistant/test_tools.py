@@ -4,7 +4,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.assistant import tools
-from coach_works.tests.factory import make_coach_job, make_user
+from coach_works.tests.factory import make_build_rows, make_coach_job, make_user
 
 
 class TestTools(ERPNextTestSuite):
@@ -82,3 +82,109 @@ class TestTools(ERPNextTestSuite):
 	def test_schemas_shape(self):
 		names = {s["function"]["name"] for s in tools.schemas("Administrator")}
 		self.assertLessEqual({"describe_doctype", "find_records", "get_record", "count_by"}, names)
+
+	def make_template(self, name, material_rows=1, price=250000):
+		operations, materials = make_build_rows()
+		if material_rows > 1:
+			materials = [dict(materials[0]) for _ in range(material_rows)]
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Build Template",
+					"template_name": name,
+					"standard_price": price,
+					"operations": operations,
+					"materials": materials,
+				}
+			)
+			.insert()
+			.name
+		)
+
+	def test_supervisor_currency_hidden_at_permlevel_zero(self):
+		name = self.make_template("_Test AI Tpl A")
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		fields = {f["fieldname"] for f in self.call("describe_doctype", doctype="Build Template")["fields"]}
+		self.assertIn("template_name", fields)
+		self.assertNotIn("standard_price", fields)
+		self.assertNotIn("standard_price", self.call("get_record", doctype="Build Template", name=name))
+		rows = self.call("find_records", doctype="Build Template", fields=["name", "standard_price"])
+		self.assertTrue(rows)
+		self.assertTrue(all("standard_price" not in r for r in rows))
+		out = self.call(
+			"count_by", doctype="Build Template", group_by="template_name", sum_field="standard_price"
+		)
+		self.assertIn("error", out)
+
+	def test_office_sees_permlevel_zero_currency(self):
+		name = self.make_template("_Test AI Tpl A")
+		self.as_user(make_user("ai.office@example.com", ["Coach Office"]))
+		self.assertEqual(
+			self.call("get_record", doctype="Build Template", name=name)["standard_price"], 250000
+		)
+
+	def test_filter_on_hidden_fields_rejected(self):
+		make_coach_job()
+		self.make_template("_Test AI Tpl A")
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		for doctype, filters in (
+			("Coach Job", {"balance_due": [">", 1]}),
+			("Build Template", {"standard_price": [">", 100]}),
+			("Build Template", [["standard_price", ">", 100]]),
+			("Build Template", [["Build Estimate Material", "rate", ">", 0]]),
+		):
+			out = self.call("find_records", doctype=doctype, filters=filters)
+			self.assertIn("error", out, filters)
+			self.assertTrue(out["error"].startswith("Cannot filter on"), out)
+		out = self.call(
+			"count_by", doctype="Coach Job", group_by="job_type", filters={"balance_due": [">", 1]}
+		)
+		self.assertIn("error", out)
+
+	def test_filter_on_readable_fields_allowed(self):
+		self.make_template("_Test AI Tpl A")
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		rows = self.call(
+			"find_records", doctype="Build Template", filters={"template_name": "_Test AI Tpl A"}
+		)
+		self.assertEqual(len(rows), 1)
+		rows = self.call(
+			"find_records",
+			doctype="Build Template",
+			filters=[["Build Estimate Material", "qty", ">", 0]],
+		)
+		self.assertIsInstance(rows, list)
+
+	def test_bad_order_by_rejected(self):
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		for order_by in ("balance_due desc", "name; drop table x", "name sideways"):
+			self.assertIn("error", self.call("find_records", doctype="Coach Job", order_by=order_by))
+		self.assertIsInstance(self.call("find_records", doctype="Coach Job", order_by="modified desc"), list)
+
+	def test_child_rows_kept_with_readable_fields(self):
+		name = self.make_template("_Test AI Tpl A")
+		self.as_user(make_user("ai.office@example.com", ["Coach Office"]))
+		data = self.call("get_record", doctype="Build Template", name=name)
+		self.assertTrue(data["materials"])
+		self.assertIn("item_code", data["materials"][0])
+		self.assertNotIn("rate", data["materials"][0])
+
+	def test_child_table_over_50_rows_dropped(self):
+		name = self.make_template("_Test AI Tpl Big", material_rows=51)
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		data = self.call("get_record", doctype="Build Template", name=name)
+		self.assertNotIn("materials", data)
+		self.assertIn("operations", data)
+
+	def test_truncated_marker(self):
+		rows = [{"name": f"row-{i}", "pad": "x" * 200} for i in range(200)]
+		self.addCleanup(tools.TOOLS.pop, "_big", None)
+		tools.register(tools.Tool("_big", "big", {"type": "object", "properties": {}}, lambda: rows))
+		text = tools.run("_big", {})
+		self.assertLessEqual(len(text), tools.MAX_RESULT_CHARS)
+		out = json.loads(text)
+		self.assertTrue(out["truncated"])
+		self.assertTrue(0 < len(out["rows"]) < 200)
+
+	def test_describe_label(self):
+		self.assertEqual(self.call("describe_doctype", doctype="Coach Job")["label"], "Coach Job")
