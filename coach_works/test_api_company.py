@@ -17,7 +17,6 @@ class TestDashboardCompany(ERPNextTestSuite):
 		self.other = make_company(OTHER, "_TCB")
 
 	def test_dashboard_filters_by_company(self):
-		before_a = get_dashboard_data(company="_Test Company")
 		before_b = get_dashboard_data(company=self.other)
 		job_a = make_coach_job()
 		job_b = make_coach_job(company=self.other, promised_date="2000-01-01")
