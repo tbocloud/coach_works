@@ -5,7 +5,13 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_days, get_first_day, nowdate
 
 from coach_works.assistant import tools
-from coach_works.tests.factory import make_coach_job, make_ordered_job, make_user, setup_coach_settings
+from coach_works.services.production import get_start_plan, start_work
+from coach_works.tests.factory import (
+	make_coach_job,
+	make_ordered_job,
+	make_user,
+	setup_coach_settings,
+)
 
 MONEY_KEYS = {"balance_due", "margin", "margin_percent", "amount", "outstanding", "total"}
 
@@ -30,11 +36,55 @@ class TestSkills(ERPNextTestSuite):
 
 	def test_job_status_steps(self):
 		job, _estimate, _order = make_ordered_job()
+		start_work(job.name, get_start_plan(job.name), "Stores - _TC")
 		data = self.call("job_status", job=job.name)
 		self.assertEqual(data["job"], job.name)
-		self.assertEqual(data["stage"], job.stage)
-		self.assertIn("steps", data)
+		self.assertEqual(data["stage"], frappe.db.get_value("Coach Job", job.name, "stage"))
+		self.assertTrue(data["steps"])
+		step = data["steps"][0]
+		self.assertTrue(step["operation"])
+		self.assertTrue(step["workstation"])
+		self.assertIn(job.name, data["open_jobs_at_workstations"][step["workstation"]]["jobs"])
 		self.assertIn("balance_due", data)
+
+	def test_job_status_balance_needs_field_level(self):
+		role = "Test Job Viewer"
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": "Coach Job",
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": role,
+				"permlevel": 0,
+				"read": 1,
+			}
+		).insert()
+		frappe.clear_cache(doctype="Coach Job")
+		job = make_coach_job()
+		self.as_user(make_user("ai.viewer@example.com", [role]))
+		data = self.call("job_status", job=job.name)
+		self.assertNotIn("error", data)
+		self.assertNotIn("balance_due", data)
+
+	def test_office_sees_balance_due(self):
+		job = make_coach_job()
+		self.as_user(make_user("ai.office@example.com", ["Coach Office"]))
+		self.assertIn("balance_due", self.call("job_status", job=job.name))
+
+	def test_margin_percent_only_for_manager(self):
+		job = make_coach_job()
+		frappe.db.set_value("Coach Job", job.name, "delivered_on", nowdate())
+		start = str(get_first_day(nowdate()))
+		self.as_user(make_user("ai.manager@example.com", ["Coach Manager"]))
+		rows = self.call("deliveries", from_date=start, to_date=nowdate())["jobs"]
+		self.assertTrue(any("margin_percent" in r for r in rows))
+		self.as_user(make_user("ai.office@example.com", ["Coach Office"]))
+		rows = self.call("deliveries", from_date=start, to_date=nowdate())["jobs"]
+		self.assertTrue(rows)
+		self.assertTrue(all("margin_percent" not in r for r in rows))
 
 	def test_job_status_unknown_job(self):
 		self.assertEqual(self.call("job_status", job="NOPE-1"), {"error": "Not permitted"})
@@ -77,4 +127,4 @@ class TestSkills(ERPNextTestSuite):
 		self.as_user(make_user("ai.office@example.com", ["Coach Office"]))
 		data = self.call("balance_to_collect")
 		self.assertNotIn("error", data)
-		self.assertEqual(data["count"], len(data["invoices"]) if data["count"] <= 50 else 50)
+		self.assertEqual(len(data["invoices"]), min(data["count"], 50))

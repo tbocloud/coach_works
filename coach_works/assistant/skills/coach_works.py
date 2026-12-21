@@ -21,6 +21,14 @@ def _can_read(doctype: str, doc=None) -> bool:
 	return bool(frappe.has_permission(doctype, "read", doc=doc))
 
 
+def _can_read_field(doctype: str, fieldname: str) -> bool:
+	"""Money is shown only to a role that is not money_hidden and may read the field's permission level."""
+	if money_hidden():
+		return False
+	df = frappe.get_meta(doctype).get_field(fieldname)
+	return bool(df) and df.permlevel in frappe.get_meta(doctype).get_permlevel_access("read")
+
+
 def _employee_names(ids: set) -> dict:
 	ids = {i for i in ids if i}
 	if not ids or not _can_read("Employee"):
@@ -44,7 +52,7 @@ def job_status(job: str) -> dict:
 		"promised_date": str(doc.promised_date) if doc.promised_date else None,
 		"days_left": (getdate(doc.promised_date) - today).days if doc.promised_date else None,
 	}
-	if not money_hidden():
+	if _can_read_field("Coach Job", "balance_due"):
 		out["balance_due"] = flt(doc.balance_due, 2)
 
 	steps = []
@@ -134,7 +142,7 @@ def deliveries(from_date: str, to_date: str) -> dict:
 		order_by="delivered_on asc",
 		limit_page_length=0,
 	)
-	margins = _margin_percent([j.name for j in jobs])
+	margins = _margin_percent([j.name for j in jobs[:MAX_ROWS]])
 	rows = []
 	for job in jobs[:MAX_ROWS]:
 		row = {
