@@ -15,8 +15,10 @@ WARRANTY = "Warranty Service"
 
 
 @frappe.whitelist()
-def get_dashboard_data() -> dict:
+def get_dashboard_data(company: str | None = None) -> dict:
+	"""The dashboard numbers of `company`; with none given, of the user's default company, else of all."""
 	frappe.has_permission("Coach Job", "read", throw=True)
+	company = company or frappe.defaults.get_user_default("Company")
 	today = getdate(nowdate())
 	month_start = get_first_day(today)
 
@@ -43,12 +45,19 @@ def get_dashboard_data() -> dict:
 		"stages": stage_counts(open_jobs),
 		"late": late_jobs(open_jobs, today),
 		"advance_pending": advance_pending(open_jobs),
-		"to_collect": unpaid_invoices(today),
-		"this_month": this_month(month_start, today),
-		"margin_this_month": margin_this_month(month_start, today),
-		"by_vehicle_type": by_vehicle_type(),
+		"to_collect": unpaid_invoices(today, company),
+		"this_month": this_month(month_start, today, company),
+		"margin_this_month": margin_this_month(month_start, today, company),
+		"by_vehicle_type": by_vehicle_type(company),
 		"ready_stage": READY_STAGE,
 	}
+
+
+def with_company(filters: dict, company: str | None) -> dict:
+	"""`filters` limited to `company`, when there is one."""
+	if company:
+		filters["company"] = company
+	return filters
 
 
 def stage_counts(open_jobs: list) -> list[dict]:
@@ -129,13 +138,15 @@ def advance_pending(open_jobs: list) -> list[dict]:
 	return [row for _short_by, row in pending]
 
 
-def unpaid_invoices(today) -> list[dict]:
+def unpaid_invoices(today, company: str | None = None) -> list[dict]:
 	"""Submitted job invoices with money still owed, the oldest due first."""
 	if not frappe.has_permission("Sales Invoice", "read"):
 		return []
 	rows = frappe.get_list(
 		"Sales Invoice",
-		filters={"docstatus": 1, "outstanding_amount": (">", 0), "coach_job": ("is", "set")},
+		filters=with_company(
+			{"docstatus": 1, "outstanding_amount": (">", 0), "coach_job": ("is", "set")}, company
+		),
 		fields=["name", "customer", "coach_job", "outstanding_amount", "due_date"],
 		order_by="due_date asc",
 		limit_page_length=0,
@@ -153,7 +164,7 @@ def unpaid_invoices(today) -> list[dict]:
 	]
 
 
-def this_month(month_start, today) -> dict:
+def this_month(month_start, today, company: str | None = None) -> dict:
 	"""New and delivered jobs, and job invoices and job payments, from the 1st of the month.
 
 	invoiced and received are None for a user who cannot read invoices or payments.
@@ -161,13 +172,13 @@ def this_month(month_start, today) -> dict:
 	between = ("between", (month_start, today))
 	new_jobs = frappe.get_list(
 		"Coach Job",
-		filters={"creation": (">=", month_start)},
+		filters=with_company({"creation": (">=", month_start)}, company),
 		pluck="name",
 		limit_page_length=0,
 	)
 	delivered = frappe.get_list(
 		"Coach Job",
-		filters={"delivered_on": between},
+		filters=with_company({"delivered_on": between}, company),
 		pluck="name",
 		limit_page_length=0,
 	)
@@ -179,7 +190,9 @@ def this_month(month_start, today) -> dict:
 				flt(v)
 				for v in frappe.get_list(
 					"Sales Invoice",
-					filters={"docstatus": 1, "posting_date": between, "coach_job": ("is", "set")},
+					filters=with_company(
+						{"docstatus": 1, "posting_date": between, "coach_job": ("is", "set")}, company
+					),
 					pluck="base_grand_total",
 					limit_page_length=0,
 				)
@@ -192,13 +205,16 @@ def this_month(month_start, today) -> dict:
 				flt(v)
 				for v in frappe.get_list(
 					"Payment Entry",
-					filters={
-						"docstatus": 1,
-						"posting_date": between,
-						"payment_type": "Receive",
-						"party_type": "Customer",
-						"coach_job": ("is", "set"),
-					},
+					filters=with_company(
+						{
+							"docstatus": 1,
+							"posting_date": between,
+							"payment_type": "Receive",
+							"party_type": "Customer",
+							"coach_job": ("is", "set"),
+						},
+						company,
+					),
 					pluck="base_received_amount",
 					limit_page_length=0,
 				)
@@ -214,7 +230,7 @@ def this_month(month_start, today) -> dict:
 	}
 
 
-def margin_this_month(month_start, today) -> float | None:
+def margin_this_month(month_start, today, company: str | None = None) -> float | None:
 	"""Margin at delivery of the jobs delivered this month; None for anyone but a Coach Manager.
 
 	Revenue (invoices before GST) less actual cost (material, labour, subcontract), worked out the
@@ -231,7 +247,9 @@ def margin_this_month(month_start, today) -> float | None:
 
 	jobs = frappe.get_list(
 		"Coach Job",
-		filters={"delivered_on": ("between", (month_start, today)), "job_type": ("!=", WARRANTY)},
+		filters=with_company(
+			{"delivered_on": ("between", (month_start, today)), "job_type": ("!=", WARRANTY)}, company
+		),
 		pluck="name",
 		limit_page_length=0,
 	)
@@ -256,11 +274,13 @@ def vehicle_details(names: set) -> dict:
 	return {row.name: row for row in rows}
 
 
-def by_vehicle_type() -> list[dict]:
+def by_vehicle_type(company: str | None = None) -> list[dict]:
 	"""Per vehicle type: open jobs and delivered jobs."""
 	jobs = frappe.get_list(
 		"Coach Job",
-		filters={"status": ("in", ("Open", "Closed")), "customer_vehicle": ("is", "set")},
+		filters=with_company(
+			{"status": ("in", ("Open", "Closed")), "customer_vehicle": ("is", "set")}, company
+		),
 		fields=["customer_vehicle", "status"],
 		limit_page_length=0,
 	)

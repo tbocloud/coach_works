@@ -158,6 +158,8 @@ def get_jobs(filters) -> list:
 		.select(job.name, job.project)
 		.where((Coalesce(job.project, "") != "") & (job.job_type != WARRANTY))
 	)
+	if filters.get("company"):
+		query = query.where(job.company == filters.company)
 	if filters.get("customer"):
 		query = query.where(job.customer == filters.customer)
 	if filters.get("job_type"):

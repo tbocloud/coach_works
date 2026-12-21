@@ -178,7 +178,10 @@ def is_write_off(entry) -> bool:
 	if frappe.db.get_value("Coach Job", entry.coach_job, "job_type") != WARRANTY:
 		return False
 	company = entry.get("company") or frappe.db.get_value("Coach Job", entry.coach_job, "company")
-	account = get_company_settings(company).warranty_expense_account
+	try:
+		account = get_company_settings(company).warranty_expense_account
+	except frappe.ValidationError:
+		return False  # a company with no Coach Works settings has no write-off; never block a cancel
 	return bool(account) and any(row.expense_account == account for row in entry.items)
 
 

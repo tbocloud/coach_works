@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import frappe
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -97,9 +97,10 @@ class TestFlowCompany(ERPNextTestSuite):
 		# the Work Order chain is covered by the single-company warranty tests: here the build is given
 		with (
 			patch("coach_works.services.warranty.refuse_without_qc_pass"),
-			patch("coach_works.services.warranty._finished_builds", return_value=[(fg, 1)]),
+			patch("coach_works.services.warranty._finished_builds", return_value=[(fg, 1)]) as builds,
 		):
 			entry = frappe.get_doc("Stock Entry", close_warranty_job(job.name))
+		builds.assert_called_once_with(ANY, self.fg_b)
 		self.assertEqual(entry.company, self.other)
 		self.assertEqual(entry.docstatus, 1)
 		row = next(row for row in entry.items if row.item_code == fg)
