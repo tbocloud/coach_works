@@ -14,6 +14,7 @@ from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note, 
 from frappe import _
 from frappe.utils import flt
 
+from coach_works.services.company import get_company_settings
 from coach_works.services.stage import PASSED_STAGES, set_stage
 from coach_works.services.taxes import fill_and_total
 
@@ -100,7 +101,7 @@ def deliver(job: str) -> str:
 	refuse_without_qc_pass(job_doc.name)
 	order = _live_order(job_doc)
 
-	fg_warehouse = frappe.db.get_single_value("Coach Works Settings", "fg_warehouse")
+	fg_warehouse = get_company_settings(job_doc.company).fg_warehouse
 	if not fg_warehouse:
 		frappe.throw(
 			_("Set the finished goods store in Coach Works Settings first."), title=_("Settings missing")

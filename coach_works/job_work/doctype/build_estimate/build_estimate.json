@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "coach_job",
+  "company",
   "estimate_type",
   "build_template",
   "column_break_1",
@@ -38,6 +39,15 @@
    "options": "Coach Job",
    "reqd": 1,
    "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "fetch_from": "coach_job.company",
+   "read_only": 1,
    "in_standard_filter": 1
   },
   {

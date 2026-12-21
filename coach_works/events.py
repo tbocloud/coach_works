@@ -10,7 +10,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
 from coach_works.services.projects import ensure_project
-from coach_works.services.selling import reopen_estimates
+from coach_works.services.selling import refuse_other_company, reopen_estimates
 from coach_works.services.stage import advance_stage
 
 
@@ -19,6 +19,7 @@ def sales_order_on_submit(doc, method=None):
 	if not doc.get("coach_job"):
 		return
 	job = frappe.get_doc("Coach Job", doc.coach_job)
+	refuse_other_company(doc.company, job, "order")
 	project = ensure_project(job.name)
 	doc.db_set("project", project, update_modified=False)
 

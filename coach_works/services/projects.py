@@ -1,4 +1,4 @@
-"""One ERPNext Project per vehicle: every job on the same vehicle (and its warranty or rework jobs) shares it."""
+"""One ERPNext Project per vehicle: every job on the same vehicle (and its warranty or rework jobs) in the same company shares it."""
 
 import frappe
 
@@ -10,15 +10,16 @@ def ensure_project(job: str) -> str:
 		return doc.project
 
 	if doc.original_job:
-		project = frappe.db.get_value("Coach Job", doc.original_job, "project")
-		if project:
-			return project
+		original = frappe.db.get_value("Coach Job", doc.original_job, ["project", "company"], as_dict=True)
+		if original and original.project and original.company == doc.company:
+			return original.project
 
 	if doc.customer_vehicle:
 		project = frappe.db.get_value(
 			"Coach Job",
 			{
 				"customer_vehicle": doc.customer_vehicle,
+				"company": doc.company,
 				"project": ["is", "set"],
 				"name": ["!=", doc.name],
 			},
@@ -28,11 +29,15 @@ def ensure_project(job: str) -> str:
 		if project:
 			return project
 
+	project_name = doc.title or doc.name
+	if frappe.db.exists("Project", {"project_name": project_name}):
+		# project names are unique: the same vehicle in another company gets the company in its name
+		project_name = f"{project_name} - {doc.company}"
 	project = frappe.get_doc(
 		{
 			"doctype": "Project",
-			"project_name": doc.title or doc.name,
-			"company": frappe.db.get_single_value("Coach Works Settings", "company"),
+			"project_name": project_name,
+			"company": doc.company,
 			"customer": doc.customer,
 			"coach_job": doc.name,
 		}

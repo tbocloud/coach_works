@@ -20,6 +20,7 @@ from frappe import _
 from frappe.utils import add_days, get_datetime, nowdate
 
 from coach_works.install import BUILD_ITEM_GROUP, DEFAULT_HSN_CODE, OLD_DEFAULT_HSN_CODE, sync_item_group
+from coach_works.services.company import get_company_settings
 
 MATERIAL_ITEM_GROUP = "Coach Works Materials"
 STOCK_REMARK = "Coach Works demo stock"
@@ -364,26 +365,28 @@ def _fill_settings(run) -> None:
 	if not settings.default_hsn_code or settings.default_hsn_code == OLD_DEFAULT_HSN_CODE:
 		settings.default_hsn_code = DEFAULT_HSN_CODE
 		changed.append("HSN code for build items")
-	if not settings.default_store:
-		settings.default_store = run.main_store
+	# the company's Company Stores row when it has one, else the old single fields
+	stores = next((row for row in settings.company_stores if row.company == run.company), settings)
+	if not stores.default_store:
+		stores.default_store = run.main_store
 		changed.append("default store")
-	if not settings.fg_warehouse:
+	if not stores.fg_warehouse:
 		finished = f"Finished Goods - {run.abbr}"
 		if not frappe.db.exists("Warehouse", finished):
 			finished = _warehouse(run, FINISHED_STORE)
-		settings.fg_warehouse = finished
+		stores.fg_warehouse = finished
 		changed.append("finished goods store")
 	listed = {row.warehouse for row in settings.get("store_warehouses") or []}
 	for store in STORES:
 		warehouse = f"{store} - {run.abbr}"
-		if warehouse not in listed and warehouse != settings.default_store:
+		if warehouse not in listed and warehouse != stores.default_store:
 			settings.append("store_warehouses", {"warehouse": warehouse})
 			changed.append(store)
 	if changed:
 		settings.flags.ignore_permissions = True
 		settings.save()
 		run.notes.append(_("Coach Works Settings filled in: {0}").format(", ".join(changed)))
-	run.fg_warehouse = settings.fg_warehouse
+	run.fg_warehouse = stores.fg_warehouse
 
 
 # ---------------------------------------------------------------- masters
@@ -886,7 +889,7 @@ def _make_warranty_job(run, slot: int) -> None:
 			).format(run.company)
 		)
 		return
-	if not frappe.db.get_single_value("Coach Works Settings", "warranty_expense_account"):
+	if not get_company_settings(run.company).warranty_expense_account:
 		run.notes.append(
 			_("The warranty demo job was skipped: set the Warranty Expense Account in Coach Works Settings.")
 		)
