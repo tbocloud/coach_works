@@ -5,12 +5,15 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_days, get_first_day, nowdate
 
 from coach_works.assistant import tools
-from coach_works.tests.factory import make_coach_job, make_ordered_job, make_user
+from coach_works.tests.factory import make_coach_job, make_ordered_job, make_user, setup_coach_settings
 
 MONEY_KEYS = {"balance_due", "margin", "margin_percent", "amount", "outstanding", "total"}
 
 
 class TestSkills(ERPNextTestSuite):
+	def setUp(self):
+		setup_coach_settings()
+
 	def as_user(self, user):
 		original = frappe.session.user
 		frappe.set_user(user)
