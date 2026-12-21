@@ -150,26 +150,30 @@ def percent(part: float, whole: float) -> float:
 def get_jobs(filters) -> list:
 	"""The jobs of each Project that has a job (not a warranty job) matching the filters.
 
-	The filters pick the project's own jobs; all of its warranty jobs are added to it.
+	The filters pick the project's own jobs; all of its warranty jobs are added to it. Jobs are
+	listed through get_list, so a user limited to some companies sees only those companies' jobs
+	(the cost queries below are limited to the jobs found here).
 	"""
-	job = frappe.qb.DocType("Coach Job")
-	query = (
-		frappe.qb.from_(job)
-		.select(job.name, job.project)
-		.where((Coalesce(job.project, "") != "") & (job.job_type != WARRANTY))
-	)
+	conditions = {"project": ["is", "set"], "job_type": ["!=", WARRANTY]}
 	if filters.get("company"):
-		query = query.where(job.company == filters.company)
+		conditions["company"] = filters.company
 	if filters.get("customer"):
-		query = query.where(job.customer == filters.customer)
+		conditions["customer"] = filters.customer
 	if filters.get("job_type"):
-		query = query.where(job.job_type == filters.job_type)
-	if filters.get("from_date"):
-		query = query.where(job.creation >= getdate(filters.from_date))
-	if filters.get("to_date"):
+		conditions["job_type"] = filters.job_type
+	if filters.get("from_date") and filters.get("to_date"):
 		# creation is a datetime: the whole of the last day counts
-		query = query.where(job.creation < add_days(getdate(filters.to_date), 1))
-	picked = query.run(as_dict=True)
+		conditions["creation"] = [
+			"between",
+			[getdate(filters.from_date), add_days(getdate(filters.to_date), 1)],
+		]
+	elif filters.get("from_date"):
+		conditions["creation"] = [">=", getdate(filters.from_date)]
+	elif filters.get("to_date"):
+		conditions["creation"] = ["<", add_days(getdate(filters.to_date), 1)]
+	picked = frappe.get_list("Coach Job", filters=conditions, fields=["name", "project"], limit_page_length=0)
+	if filters.get("job_type") == WARRANTY:
+		picked = []
 	if not picked:
 		return []
 	own = {row.name for row in picked}
@@ -177,19 +181,13 @@ def get_jobs(filters) -> list:
 
 	return [
 		row
-		for row in (
-			frappe.qb.from_(job)
-			.select(
-				job.name,
-				job.job_type,
-				job.project,
-				job.customer,
-				job.customer_vehicle,
-				job.delivered_on,
-			)
-			.where(job.project.isin(projects))
-			.orderby(job.creation)
-		).run(as_dict=True)
+		for row in frappe.get_list(
+			"Coach Job",
+			filters={"project": ["in", projects]},
+			fields=["name", "job_type", "project", "customer", "customer_vehicle", "delivered_on"],
+			order_by="creation asc",
+			limit_page_length=0,
+		)
 		if row.job_type == WARRANTY or row.name in own
 	]
 
