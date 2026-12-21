@@ -10,6 +10,23 @@ from coach_works.services.stage import FIRST_STAGE, get_job_status
 NEEDS_ORIGINAL_JOB = ("Warranty Service", "Paid Rework")
 
 
+def user_default_company() -> str | None:
+	"""The company the user chose: their own default, else their User Permission default.
+
+	Not get_user_default: that also answers with the Global Defaults company, which would
+	outrank the Default Company of Coach Works Settings.
+	"""
+	own = frappe.defaults.get_defaults_for(frappe.session.user).get("company")
+	own = own[0] if isinstance(own, list | tuple) and own else own
+	if own:
+		return own
+	allowed = frappe.defaults.get_user_permissions().get("Company") or []
+	for permission in allowed:
+		if permission.get("is_default"):
+			return permission.get("doc")
+	return allowed[0].get("doc") if len(allowed) == 1 else None
+
+
 class CoachJob(Document):
 	def before_insert(self):
 		# a new job always starts at the first stage; stage.set_stage moves it on from there
@@ -24,9 +41,8 @@ class CoachJob(Document):
 				self.company = original_company
 				return
 		if not self.company:
-			user_companies = frappe.defaults.get_user_default_as_list("company")
 			self.company = (
-				(user_companies[0] if user_companies else None)
+				user_default_company()
 				or frappe.db.get_single_value("Coach Works Settings", "company")
 				or frappe.db.get_single_value("Global Defaults", "default_company")
 			)
@@ -61,10 +77,20 @@ class CoachJob(Document):
 			self.stage = saved
 
 	def validate_company(self):
-		if self.is_new() or not self.sales_order:
+		if self.is_new() or not self.has_value_changed("company"):
 			return
-		if self.company != frappe.db.get_value("Coach Job", self.name, "company"):
+		if self.sales_order or self.project or frappe.db.exists("Work Order", {"coach_job": self.name}):
 			frappe.throw(_("The company cannot change after the order is made."))
+
+	def on_update(self):
+		self.follow_company_in_estimates()
+
+	def follow_company_in_estimates(self):
+		"""Estimates are fetched from the job once; keep them in the job's company after a change."""
+		if self.is_new() or not self.has_value_changed("company"):
+			return
+		for name in frappe.get_all("Build Estimate", filters={"coach_job": self.name}, pluck="name"):
+			frappe.db.set_value("Build Estimate", name, "company", self.company, update_modified=False)
 
 	def validate_job_type(self):
 		if self.job_type == "Job Work":
