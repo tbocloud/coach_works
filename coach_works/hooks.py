@@ -32,7 +32,8 @@ extend_doctype_class = {
 }
 
 # Cockpit dashboards on top of the ERPNext, GST and HR workspaces (see coach_works/dashboards/cockpit.py)
-app_include_css = ["coach_works_cockpit.bundle.css"]
+app_include_css = ["coach_works_cockpit.bundle.css", "coach_works_assistant.bundle.css"]
+app_include_js = ["coach_works_assistant.bundle.js"]
 extend_bootinfo = [
 	"coach_works.dashboards.cockpit.extend_bootinfo",
 	"coach_works.assistant.flow_switch.extend_bootinfo",
