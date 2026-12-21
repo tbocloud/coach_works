@@ -90,7 +90,6 @@ class TestCompanyGuards(ERPNextTestSuite):
 		previous = frappe.db.get_single_value("Global Defaults", "default_company")
 		frappe.db.set_single_value("Global Defaults", "default_company", COMPANY)
 		self.addCleanup(frappe.db.set_single_value, "Global Defaults", "default_company", previous)
-		frappe.defaults.clear_cache()
 		job = make_coach_job(company=None)
 		self.assertEqual(job.company, self.other)
 
