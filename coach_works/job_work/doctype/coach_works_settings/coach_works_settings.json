@@ -29,6 +29,7 @@
    "options": "Company"
   },
   {
+   "depends_on": "eval:!(doc.company_stores && doc.company_stores.length)",
    "fieldname": "default_store",
    "fieldtype": "Link",
    "label": "Default Store",
@@ -36,6 +37,7 @@
   },
   {
    "description": "Warehouses where job materials are kept.",
+   "depends_on": "eval:!(doc.company_stores && doc.company_stores.length)",
    "fieldname": "store_warehouses",
    "fieldtype": "Table MultiSelect",
    "label": "Store Warehouses",
@@ -43,6 +45,7 @@
   },
   {
    "description": "Where finished vehicles are received.",
+   "depends_on": "eval:!(doc.company_stores && doc.company_stores.length)",
    "fieldname": "fg_warehouse",
    "fieldtype": "Link",
    "label": "Finished Goods Warehouse",
@@ -84,6 +87,7 @@
    "label": "Warranty (Months)"
   },
   {
+   "depends_on": "eval:!(doc.company_stores && doc.company_stores.length)",
    "fieldname": "warranty_expense_account",
    "fieldtype": "Link",
    "label": "Warranty Expense Account",
