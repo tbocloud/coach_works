@@ -9,7 +9,8 @@
   "fallback_provider",
   "providers",
   "daily_limit",
-  "allowed_roles"
+  "allowed_roles",
+  "flow_perm_backup"
  ],
  "fields": [
   {
@@ -48,6 +49,14 @@
    "label": "Allowed Roles",
    "options": "Has Role",
    "description": "Empty means Coach Manager, Coach Office, Coach Supervisor and System Manager"
+  },
+  {
+   "fieldname": "flow_perm_backup",
+   "fieldtype": "Long Text",
+   "label": "Flow Permission Backup",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "links": [],
