@@ -244,6 +244,7 @@ def conversation(name: str) -> dict:
 		"title": doc.title,
 		"context_doctype": doc.context_doctype,
 		"context_name": doc.context_name,
+		"pending": _awaiting_answer(doc),
 		"messages": messages,
 	}
 

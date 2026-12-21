@@ -83,6 +83,24 @@ class TestAssistantApi(ERPNextTestSuite):
 			api.ask("second", conversation=convo.name)
 		self.assertIn("Please wait for the answer to your last question.", str(caught.exception))
 
+	def test_conversation_pending_flag(self):
+		convo = frappe.get_doc({"doctype": "AI Conversation", "title": "t"})
+		convo.append("messages", {"role": "user", "content": "first"})
+		convo.insert()
+		frappe.db.set_value("AI Conversation", convo.name, "owner", self.office)
+		frappe.set_user(self.office)
+		self.assertTrue(api.conversation(convo.name)["pending"])
+		# a question older than the expiry is a dead job
+		row = self.messages(convo.name)[0].name
+		frappe.db.set_value("AI Message", row, "creation", add_days(now_datetime(), -1))
+		self.assertFalse(api.conversation(convo.name)["pending"])
+		# an answered conversation is not pending
+		frappe.db.set_value("AI Message", row, "creation", now_datetime())
+		doc = frappe.get_doc("AI Conversation", convo.name)
+		doc.append("messages", {"role": "assistant", "content": "done"})
+		doc.save(ignore_permissions=True)
+		self.assertFalse(api.conversation(convo.name)["pending"])
+
 	def test_run_answers_the_given_row(self):
 		first = self.ask_as(self.office)["conversation"]
 		frappe.set_user("Administrator")

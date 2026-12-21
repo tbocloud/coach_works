@@ -6,7 +6,8 @@
 	if (!boot.enabled) return;
 
 	const API = "coach_works.assistant.api.";
-	const STORE_KEY = "coach_works_assistant";
+	const STORE_PREFIX = "coach_works_assistant:";
+	const MOBILE_WIDTH = 640;
 	const POLL_MS = 5000;
 	const POLL_MAX_MS = 3 * 60 * 1000;
 	const NOT_SET_UP = "AI is not set up yet. Ask your administrator.";
@@ -33,11 +34,38 @@
 		timer: null,
 		poll_started: 0,
 	};
+	let loading = false;
 	let $panel, $messages, $input, $send, $chips, $context, $history;
+
+	function is_mobile() {
+		return window.innerWidth < MOBILE_WIDTH;
+	}
+
+	// one key per user, so a shared office PC never opens the previous user's conversation
+	function store_key() {
+		return STORE_PREFIX + frappe.session.user;
+	}
+
+	// ---- server calls -------------------------------------------------------------------
+
+	// Plain GET with the real HTTP status, so the panel can tell "gone" (403/404) from a
+	// passing network error. Nothing here shows a popup.
+	function get_json(method, args) {
+		const query = $.param(args || {});
+		return fetch("/api/method/" + method + (query ? "?" + query : ""), {
+			credentials: "same-origin",
+			headers: { Accept: "application/json", "X-Frappe-CSRF-Token": frappe.csrf_token },
+		}).then((response) =>
+			response
+				.json()
+				.catch(() => ({}))
+				.then((body) => ({ status: response.status, message: body.message }))
+		);
+	}
 
 	function load_store() {
 		try {
-			return JSON.parse(localStorage.getItem(STORE_KEY)) || {};
+			return JSON.parse(localStorage.getItem(store_key())) || {};
 		} catch (e) {
 			return {};
 		}
@@ -46,7 +74,7 @@
 	function save_store() {
 		try {
 			localStorage.setItem(
-				STORE_KEY,
+				store_key(),
 				JSON.stringify({ open: state.open, conversation: state.conversation })
 			);
 		} catch (e) {
@@ -116,6 +144,7 @@
 			.text("AI ഒന്നും സ്വയം save ചെയ്യില്ല — ഓരോ മാറ്റവും നിങ്ങൾ confirm ചെയ്യണം.");
 		$messages = $panel.find(".cw-messages");
 		$input = $panel.find("textarea");
+		$input.attr("placeholder", "ചോദിക്കൂ… (ഉദാ: ഇന്ന് ഏത് വണ്ടി ready ആകും?)");
 		$send = $panel.find(".cw-send");
 		$chips = $panel.find(".cw-chips");
 		$context = $panel.find(".cw-context");
@@ -124,6 +153,12 @@
 		$panel.find(".cw-close").on("click", () => set_open(false));
 		$panel.find(".cw-history-btn").on("click", toggle_history);
 		$send.on("click", () => send($input.val()));
+		$panel.on("keydown", (e) => {
+			if (e.key === "Escape") {
+				e.stopPropagation();
+				set_open(false);
+			}
+		});
 		$input.on("keydown", (e) => {
 			if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
@@ -243,7 +278,10 @@
 				if (!link || !link.doctype || !link.name) return;
 				$('<button class="btn btn-xs btn-default cw-link"></button>')
 					.text(String(link.label || link.name))
-					.on("click", () => frappe.set_route("Form", link.doctype, link.name))
+					.on("click", () => {
+						if (is_mobile()) set_open(false);
+						frappe.set_route("Form", link.doctype, link.name);
+					})
 					.appendTo($row);
 			});
 			$b.append($row);
@@ -277,30 +315,39 @@
 			if (m.role === "user") add_user(m.content);
 			else add_assistant(m.content, m.links);
 		});
+		// every render wipes the bubble, so put it back while the answer is still awaited
+		if (state.waiting) show_thinking();
 	}
 
-	function load_conversation(name, done) {
-		return frappe
-			.call({ method: API + "conversation", args: { name: name } })
+	function load_conversation(name) {
+		if (loading) return Promise.resolve();
+		loading = true;
+		return get_json(API + "conversation", { name: name })
 			.then((r) => {
+				loading = false;
+				if (r.status === 403 || r.status === 404) {
+					// not ours or gone (for example purged after 30 days): start fresh
+					if (state.conversation === name) {
+						state.conversation = null;
+						save_store();
+					}
+					stop_waiting();
+					return;
+				}
 				const doc = r.message;
-				if (!doc) return;
-				state.conversation = doc.name;
+				if (r.status !== 200 || !doc) return; // transient: keep the conversation, keep polling
+				if (state.conversation !== doc.name) return;
 				save_store();
+				if (doc.pending) {
+					if (!state.waiting) start_waiting();
+				} else {
+					stop_waiting();
+				}
 				render_conversation(doc);
-				const last = (doc.messages || []).slice(-1)[0];
-				const answered = !last || last.role !== "user";
-				if (answered) stop_waiting();
-				else if (!state.waiting) start_waiting();
-				if (done) done(answered);
+				if (!doc.pending && $input) $input.trigger("focus");
 			})
 			.catch(() => {
-				// a conversation that is gone or not ours: start fresh
-				if (state.conversation === name) {
-					state.conversation = null;
-					save_store();
-				}
-				stop_waiting();
+				loading = false; // network error: keep going, the next poll will try again
 			});
 	}
 
@@ -318,29 +365,34 @@
 			args.context_doctype = state.context.doctype;
 			args.context_name = state.context.name;
 		}
-		frappe
-			.call({ method: API + "ask", type: "POST", args: args, error: () => {} })
-			.then((r) => {
-				if (!r || !r.message) return stop_waiting();
+		frappe.call({
+			method: API + "ask",
+			type: "POST",
+			args: args,
+			silent: true,
+			callback: (r) => {
+				if (!r || !r.message) return fail(__("Something went wrong. Please try again."));
 				state.conversation = r.message.conversation;
 				save_store();
 				start_polling();
-			})
-			.catch((err) => {
-				stop_waiting();
-				$messages.find(".cw-thinking").remove();
-				add_note(error_text(err));
-			});
+			},
+			error: (xhr) => fail(error_text(xhr)),
+		});
+	}
+
+	function fail(text) {
+		stop_waiting();
+		add_note(text);
 	}
 
 	// The server's own message, shown as a plain note in the panel
-	function error_text(err) {
+	function error_text(xhr) {
 		let text = "";
 		try {
-			const raw = err && err.responseJSON && err.responseJSON._server_messages;
+			const raw = xhr && xhr.responseJSON && xhr.responseJSON._server_messages;
 			if (raw) {
 				const first = JSON.parse(JSON.parse(raw)[0]);
-				text = $("<div>").html(first.message).text();
+				text = frappe.utils.strip_html(first.message || "");
 			}
 		} catch (e) {
 			text = "";
@@ -349,16 +401,18 @@
 	}
 
 	function set_waiting(on) {
+		const was = state.waiting;
 		state.waiting = on;
 		if ($send) $send.prop("disabled", on);
 		if ($input) $input.prop("disabled", on);
 		render_chips();
+		if (was && !on && state.open && $input) $input.trigger("focus");
 	}
 
 	function start_waiting() {
 		set_waiting(true);
 		if (!$messages.find(".cw-thinking").length) show_thinking();
-		start_polling();
+		if (!state.timer) start_polling();
 	}
 
 	function stop_waiting() {
@@ -385,6 +439,7 @@
 	function on_realtime(data) {
 		if (!data || !state.conversation || data.conversation !== state.conversation) return;
 		if (data.state === "done" || data.state === "error") {
+			loading = false;
 			load_conversation(state.conversation);
 		}
 	}
@@ -396,7 +451,7 @@
 			$history.prop("hidden", true);
 			return;
 		}
-		frappe.call({ method: API + "conversations" }).then((r) => {
+		get_json(API + "conversations").then((r) => {
 			$history.empty();
 			const $new = $('<button class="btn btn-xs btn-default cw-history-item"></button>')
 				.text(__("New conversation"))
@@ -415,6 +470,8 @@
 					.on("click", () => {
 						$history.prop("hidden", true);
 						stop_waiting();
+						state.conversation = row.name;
+						loading = false;
 						load_conversation(row.name);
 					})
 					.appendTo($history);
@@ -427,14 +484,16 @@
 
 	function add_button() {
 		$(".cw-ask-btn").remove();
-		const $btn = $('<button class="btn btn-xs btn-default cw-ask-btn"></button>')
+		const $btn = $('<button class="btn btn-default btn-sm cw-ask-btn"></button>')
 			.text(__("Ask AI"))
-			.attr("title", "Ctrl+J")
+			.attr("title", "Alt+A")
 			.on("click", toggle);
-		const $title = $(".page-container:visible .page-head .title-area .title-text").first();
-		if ($title.length) {
-			$btn.insertAfter($title);
+		// v16 page header: the visible page's .page-actions
+		const $actions = $(".page-container:visible .page-head .page-actions").first();
+		if ($actions.length) {
+			$actions.prepend($btn);
 		} else {
+			// only for pages with no page head
 			$btn.addClass("cw-ask-floating").appendTo(document.body);
 		}
 	}
@@ -454,17 +513,18 @@
 		frappe.realtime.on("coach_works_assistant", on_realtime);
 		$(document).on("page-change", on_page_change);
 		frappe.ui.keys.add_shortcut({
-			shortcut: "ctrl+j",
+			shortcut: "alt+a",
 			action: () => {
 				toggle();
-				return false;
+				// nothing returned: v16 then calls preventDefault
 			},
 			description: __("Coach Works Assistant"),
+			ignore_inputs: true,
 		});
 		on_page_change();
 		const saved = load_store();
 		if (saved.conversation) state.conversation = saved.conversation;
-		if (saved.open) set_open(true);
+		if (saved.open && !is_mobile()) set_open(true);
 	}
 
 	$(document).on("app_ready", init);

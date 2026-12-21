@@ -145,3 +145,8 @@ body.cw-assistant-on .dock-item[aria-label="Flow"] {
 	bottom: 16px;
 	z-index: 1040;
 }
+@media (min-width: 641px) {
+	body.cw-assistant-open {
+		padding-right: 400px;
+	}
+}
