@@ -35,10 +35,11 @@
 		poll_started: 0,
 	};
 	let loading = false;
+	let load_id = 0;
 	let $panel, $messages, $input, $send, $chips, $context, $history;
 
 	function is_mobile() {
-		return window.innerWidth < MOBILE_WIDTH;
+		return window.innerWidth <= MOBILE_WIDTH; // same as the CSS max-width: 640px
 	}
 
 	// one key per user, so a shared office PC never opens the previous user's conversation
@@ -59,7 +60,7 @@
 			response
 				.json()
 				.catch(() => ({}))
-				.then((body) => ({ status: response.status, message: body.message }))
+				.then((body) => ({ status: response.status, message: body.message, body: body }))
 		);
 	}
 
@@ -153,12 +154,6 @@
 		$panel.find(".cw-close").on("click", () => set_open(false));
 		$panel.find(".cw-history-btn").on("click", toggle_history);
 		$send.on("click", () => send($input.val()));
-		$panel.on("keydown", (e) => {
-			if (e.key === "Escape") {
-				e.stopPropagation();
-				set_open(false);
-			}
-		});
 		$input.on("keydown", (e) => {
 			if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
@@ -322,15 +317,18 @@
 	function load_conversation(name) {
 		if (loading) return Promise.resolve();
 		loading = true;
+		const my_id = ++load_id;
 		return get_json(API + "conversation", { name: name })
 			.then((r) => {
+				if (my_id !== load_id) return; // a newer load started: this answer is stale
 				loading = false;
+				if (state.conversation !== name) return; // the user moved to another conversation
 				if (r.status === 403 || r.status === 404) {
+					// an expired session also answers 403: let Frappe handle it and keep the conversation
+					if (frappe.request.handle_session_expiry(r.body)) return;
 					// not ours or gone (for example purged after 30 days): start fresh
-					if (state.conversation === name) {
-						state.conversation = null;
-						save_store();
-					}
+					state.conversation = null;
+					save_store();
 					stop_waiting();
 					return;
 				}
@@ -347,7 +345,7 @@
 				if (!doc.pending && $input) $input.trigger("focus");
 			})
 			.catch(() => {
-				loading = false; // network error: keep going, the next poll will try again
+				if (my_id === load_id) loading = false; // network error: the next poll tries again
 			});
 	}
 
@@ -386,17 +384,34 @@
 	}
 
 	// The server's own message, shown as a plain note in the panel
-	function error_text(xhr) {
+	function error_text(x) {
+		// v16 passes the parsed body for a 417 and the jqXHR for other codes; 403/404 pass nothing
+		const body = (x && x.responseJSON) || x || {};
 		let text = "";
 		try {
-			const raw = xhr && xhr.responseJSON && xhr.responseJSON._server_messages;
+			const raw = body._server_messages;
 			if (raw) {
-				const first = JSON.parse(JSON.parse(raw)[0]);
-				text = frappe.utils.strip_html(first.message || "");
+				const items = typeof raw === "string" ? JSON.parse(raw) : raw;
+				text = items
+					.map((item) => {
+						let m = item;
+						try {
+							m = typeof item === "string" ? JSON.parse(item) : item;
+						} catch (e) {
+							m = item;
+						}
+						return frappe.utils.strip_html(String((m && m.message) || m || ""));
+					})
+					.filter(Boolean)
+					.join(" ");
 			}
 		} catch (e) {
 			text = "";
 		}
+		if (!text && typeof body.exception === "string") {
+			text = frappe.utils.strip_html(body.exception.split(":").slice(1).join(":").trim());
+		}
+		if (!text && typeof body.exc === "string") text = "";
 		return text || __("Something went wrong. Please try again.");
 	}
 
@@ -451,33 +466,38 @@
 			$history.prop("hidden", true);
 			return;
 		}
-		get_json(API + "conversations").then((r) => {
-			$history.empty();
-			const $new = $('<button class="btn btn-xs btn-default cw-history-item"></button>')
-				.text(__("New conversation"))
-				.on("click", () => {
-					stop_waiting();
-					state.conversation = null;
-					save_store();
-					$messages.empty();
-					$history.prop("hidden", true);
-					render_chips();
-				});
-			$history.append($new);
-			(r.message || []).forEach((row) => {
-				$('<button class="btn btn-xs btn-default cw-history-item"></button>')
-					.text(row.title || row.name)
+		get_json(API + "conversations")
+			.then((r) => {
+				if (r.status !== 200) throw new Error("history");
+				$history.empty();
+				const $new = $('<button class="btn btn-xs btn-default cw-history-item"></button>')
+					.text(__("New conversation"))
 					.on("click", () => {
-						$history.prop("hidden", true);
 						stop_waiting();
-						state.conversation = row.name;
-						loading = false;
-						load_conversation(row.name);
-					})
-					.appendTo($history);
+						state.conversation = null;
+						save_store();
+						$messages.empty();
+						$history.prop("hidden", true);
+						render_chips();
+					});
+				$history.append($new);
+				(r.message || []).forEach((row) => {
+					$('<button class="btn btn-xs btn-default cw-history-item"></button>')
+						.text(row.title || row.name)
+						.on("click", () => {
+							$history.prop("hidden", true);
+							stop_waiting();
+							state.conversation = row.name;
+							loading = false;
+							load_conversation(row.name);
+						})
+						.appendTo($history);
+				});
+				$history.prop("hidden", false);
+			})
+			.catch(() => {
+				add_note(__("Could not load the history. Please try again."));
 			});
-			$history.prop("hidden", false);
-		});
 	}
 
 	// ---- the Ask AI button next to the page title ---------------------------------------
@@ -510,6 +530,10 @@
 
 	function init() {
 		hide_flow();
+		// Escape closes the panel, also while waiting, unless a dialog is open
+		$(document).on("keydown", (e) => {
+			if (e.key === "Escape" && state.open && !$(".modal.show").length) set_open(false);
+		});
 		frappe.realtime.on("coach_works_assistant", on_realtime);
 		$(document).on("page-change", on_page_change);
 		frappe.ui.keys.add_shortcut({
