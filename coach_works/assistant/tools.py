@@ -144,15 +144,15 @@ def _count_by(doctype, group_by, filters=None, sum_field=None):
 		df = readable.get(sum_field)
 		if not df or df.fieldtype not in NUMERIC_TYPES:
 			raise ValueError(f"Cannot sum {sum_field}")
-		fields.append(f"sum(`{sum_field}`) as total")
-	return frappe.get_list(
+		fields.append(f"sum({sum_field}) as total")
+	rows = frappe.get_list(
 		doctype,
 		fields=fields,
 		filters=filters or None,
-		group_by=f"`{group_by}`",
-		order_by="count desc",
+		group_by=group_by,
 		limit_page_length=MAX_LIMIT,
 	)
+	return sorted(rows, key=lambda r: r["count"], reverse=True)
 
 
 def _count_by_checked(doctype, group_by, filters=None, sum_field=None):

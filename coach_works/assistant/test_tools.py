@@ -13,8 +13,8 @@ class TestTools(ERPNextTestSuite):
 		frappe.set_user(user)
 		self.addCleanup(frappe.set_user, original)
 
-	def call(self, name, **kwargs):
-		return json.loads(tools.run(name, kwargs))
+	def call(self, tool, **kwargs):
+		return json.loads(tools.run(tool, kwargs))
 
 	def test_find_records_respects_permissions(self):
 		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
@@ -63,6 +63,7 @@ class TestTools(ERPNextTestSuite):
 		make_coach_job()
 		self.as_user(make_user("ai.office@example.com", ["Coach Office"]))
 		rows = self.call("count_by", doctype="Coach Job", group_by="job_type")
+		self.assertIsInstance(rows, list, rows)
 		self.assertTrue(any(r["job_type"] == "New Build" and r["count"] >= 1 for r in rows))
 		rows = self.call("count_by", doctype="Coach Job", group_by="job_type", sum_field="balance_due")
 		self.assertTrue(all("total" in r for r in rows))
