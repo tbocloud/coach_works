@@ -120,11 +120,15 @@ class TestFlowSwitch(ERPNextTestSuite):
 
 	def test_malformed_backup_is_not_snapshotted_again(self):
 		flow_switch.apply(True)
+		good = frappe.db.get_value(
+			"DefaultValue", {"parent": "__global", "defkey": flow_switch.BACKUP_KEY}, "defvalue"
+		)
 		frappe.db.set_global(flow_switch.BACKUP_KEY, "{not json")
 		flow_switch.apply(True)
-		self.assertEqual(frappe.db.get_global(flow_switch.BACKUP_KEY), "{not json")
+		self.assertEqual(flow_switch.get_backup(), {})
 		self.assertFalse(self.can_read())
-		frappe.db.set_global(flow_switch.BACKUP_KEY, None)
+		# put the real backup back so later tests (and tearDown) can restore Flow
+		frappe.db.set_global(flow_switch.BACKUP_KEY, good)
 
 	def test_after_request_skips_streamed_and_non_get(self):
 		self.settings.enabled = 1
