@@ -37,7 +37,6 @@
   },
   {
    "description": "Warehouses where job materials are kept.",
-   "depends_on": "eval:!(doc.company_stores && doc.company_stores.length)",
    "fieldname": "store_warehouses",
    "fieldtype": "Table MultiSelect",
    "label": "Store Warehouses",
