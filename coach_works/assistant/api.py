@@ -57,7 +57,7 @@ def status() -> dict:
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def ask(
 	message: str,
 	conversation: str | None = None,
@@ -121,7 +121,7 @@ def run(conversation: str, user: str):
 	"""Background job: answer the last question as `user`. Never raises."""
 	previous = frappe.session.user
 	try:
-		frappe.set_user(user)
+		frappe.set_user(user)  # nosemgrep  # audited: the job runs as the user who asked
 		_publish(user, conversation, "thinking")
 		doc = frappe.get_doc("AI Conversation", conversation)
 		rows = list(doc.messages)
@@ -170,7 +170,7 @@ def run(conversation: str, user: str):
 			pass
 	finally:
 		if frappe.session.user != previous:
-			frappe.set_user(previous)
+			frappe.set_user(previous)  # nosemgrep  # audited: restores the session user
 
 
 @frappe.whitelist()
