@@ -130,7 +130,19 @@ def _quotation_context(quotation: str):
 		frappe.throw(_("This quotation was not made from a job estimate."), title=_("Not a job quotation"))
 	estimate = frappe.get_doc("Build Estimate", doc.build_estimate)
 	job = frappe.get_doc("Coach Job", doc.coach_job)
+	refuse_other_company(doc.company, job)
 	return doc, estimate, job
+
+
+def refuse_other_company(company: str, job, what: str = "quotation") -> None:
+	"""A quotation or order of another company cannot become the job's order."""
+	if company != job.company:
+		message = (
+			_("This quotation is for {0}, but the job is in {1}.")
+			if what == "quotation"
+			else _("This order is for {0}, but the job is in {1}.")
+		)
+		frappe.throw(message.format(company, job.company), title=_("Wrong company"))
 
 
 def _existing_order(job_name: str) -> str | None:
