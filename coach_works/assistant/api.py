@@ -4,7 +4,8 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, now_datetime, today
+from frappe.query_builder.functions import Count
+from frappe.utils import add_days, add_to_date, cint, now_datetime, today
 
 from coach_works.assistant import agent, providers
 from coach_works.assistant.providers import NotConfigured, ProviderError
@@ -15,6 +16,7 @@ DEFAULT_ROLES = ("Coach Manager", "Coach Office", "Coach Supervisor", "System Ma
 MANAGER_ROLES = ("System Manager", "Coach Manager")
 MAX_MESSAGE = 2000
 HISTORY_LIMIT = 10
+PENDING_SECONDS = 300
 RETENTION_DAYS = 30
 NOT_SET_UP = "AI is not set up yet. Ask your administrator."
 NOT_ANSWERING = "The AI service is not answering right now. Please try again in a few minutes."
@@ -34,6 +36,35 @@ def _allowed(user: str) -> bool:
 
 def _is_manager(user: str) -> bool:
 	return user == "Administrator" or bool(set(MANAGER_ROLES) & set(frappe.get_roles(user)))
+
+
+def _questions_today(user: str) -> int:
+	"""Questions asked today: the user's own messages in the user's conversations."""
+	message, convo = frappe.qb.DocType("AI Message"), frappe.qb.DocType("AI Conversation")
+	query = (
+		frappe.qb.from_(message)
+		.join(convo)
+		.on(message.parent == convo.name)
+		.select(Count(message.name))
+		.where((message.parenttype == "AI Conversation") & (message.role == "user"))
+		.where((convo.owner == user) & (message.creation >= today()))
+	)
+	return cint(query.run()[0][0])
+
+
+def _awaiting_answer(doc) -> bool:
+	"""The last row is a recent question without an answer. Old ones are treated as dead jobs."""
+	rows = doc.get("messages") or []
+	if not rows or rows[-1].role != "user":
+		return False
+	return rows[-1].creation > add_to_date(now_datetime(), seconds=-PENDING_SECONDS)
+
+
+def _can_read(doctype: str, name: str) -> bool:
+	try:
+		return bool(frappe.has_permission(doctype, "read", doc=name))
+	except Exception:
+		return False
 
 
 def _owned(name: str):
@@ -77,24 +108,23 @@ def ask(
 	message = message[:MAX_MESSAGE]
 
 	limit = cint(settings.daily_limit)
-	if (
-		limit
-		and frappe.db.count("AI Usage Log", {"user": user, "outcome": "ok", "creation": [">=", today()]})
-		>= limit
-	):
+	if limit and _questions_today(user) >= limit:
 		frappe.throw(_("Today's question limit is reached."))
 
 	if conversation:
 		doc = _owned(conversation)
+		if _awaiting_answer(doc):
+			frappe.throw(_("Please wait for the answer to your last question."))
 	else:
 		doc = frappe.new_doc("AI Conversation")
 		doc.title = message[:60]
-	if context_doctype and context_name:
+	if context_doctype and context_name and _can_read(context_doctype, context_name):
 		doc.context_doctype = context_doctype
 		doc.context_name = context_name
 	doc.last_used = now_datetime()
 	doc.append("messages", {"role": "user", "content": message})
 	doc.save(ignore_permissions=True)
+	question_row = doc.messages[-1].name
 	# the job must see the saved message
 	if not frappe.flags.in_test:
 		frappe.db.commit()  # nosemgrep  # audited: the enqueued job reads this row
@@ -106,6 +136,7 @@ def ask(
 		now=bool(frappe.flags.in_test),
 		conversation=doc.name,
 		user=user,
+		message_row=question_row,
 	)
 	return {"conversation": doc.name, "job": getattr(job, "id", None)}
 
@@ -117,16 +148,17 @@ def _publish(user: str, conversation: str, state: str, message: str | None = Non
 	frappe.publish_realtime(EVENT, payload, user=user)
 
 
-def run(conversation: str, user: str):
-	"""Background job: answer the last question as `user`. Never raises."""
+def run(conversation: str, user: str, message_row: str | None = None):
+	"""Background job: answer one question as `user`. Never raises."""
 	previous = frappe.session.user
 	try:
 		frappe.set_user(user)  # nosemgrep  # audited: the job runs as the user who asked
 		_publish(user, conversation, "thinking")
 		doc = frappe.get_doc("AI Conversation", conversation)
 		rows = list(doc.messages)
-		question = rows[-1].content if rows else ""
-		history = [{"role": r.role, "content": r.content} for r in rows[:-1]][-HISTORY_LIMIT:]
+		index = next((i for i, r in enumerate(rows) if r.name == message_row), len(rows) - 1)
+		question = rows[index].content if rows else ""
+		history = [{"role": r.role, "content": r.content} for r in rows[:index]][-HISTORY_LIMIT:]
 		context = (
 			{"doctype": doc.context_doctype, "name": doc.context_name}
 			if doc.context_doctype and doc.context_name
@@ -156,6 +188,8 @@ def run(conversation: str, user: str):
 			state, shown = "error", WENT_WRONG
 			row = {"role": "assistant", "content": shown}
 
+		# reload so a save made while the model was thinking is not overwritten
+		doc = frappe.get_doc("AI Conversation", conversation)
 		doc.append("messages", row)
 		doc.last_used = now_datetime()
 		doc.save(ignore_permissions=True)
@@ -216,5 +250,9 @@ def conversation(name: str) -> dict:
 
 def delete_old_conversations():
 	cutoff = add_days(now_datetime(), -RETENTION_DAYS)
-	for name in frappe.get_all("AI Conversation", filters={"last_used": ["<", cutoff]}, pluck="name"):
+	old = frappe.get_all("AI Conversation", filters={"last_used": ["<", cutoff]}, pluck="name")
+	old += frappe.get_all(
+		"AI Conversation", filters={"last_used": ["is", "not set"], "creation": ["<", cutoff]}, pluck="name"
+	)
+	for name in old:
 		frappe.delete_doc("AI Conversation", name, ignore_permissions=True, force=True)

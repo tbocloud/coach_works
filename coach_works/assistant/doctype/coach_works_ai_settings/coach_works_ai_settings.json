@@ -39,7 +39,8 @@
    "fieldname": "daily_limit",
    "fieldtype": "Int",
    "label": "Daily Limit (questions per user)",
-   "default": "50"
+   "default": "50",
+   "description": "0 = no limit"
   },
   {
    "fieldname": "allowed_roles",

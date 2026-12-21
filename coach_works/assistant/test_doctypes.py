@@ -12,11 +12,9 @@ class TestAssistantDoctypes(ERPNextTestSuite):
 	def test_conversation_owner_only(self):
 		owner = make_user("ai.owner@example.com", ["Coach Office"])
 		other = make_user("ai.other@example.com", ["Coach Office"])
-		frappe.set_user(owner)
-		try:
-			conversation = frappe.get_doc({"doctype": "AI Conversation", "title": "Jobs today"}).insert()
-		finally:
-			frappe.set_user("Administrator")
+		conversation = frappe.get_doc({"doctype": "AI Conversation", "title": "Jobs today"}).insert()
+		frappe.db.set_value("AI Conversation", conversation.name, "owner", owner)
+		conversation.reload()
 		self.assertTrue(frappe.has_permission("AI Conversation", "read", conversation, user=owner))
 		self.assertFalse(frappe.has_permission("AI Conversation", "read", conversation, user=other))
 

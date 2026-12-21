@@ -57,11 +57,49 @@ class TestAssistantApi(ERPNextTestSuite):
 	def test_daily_limit(self):
 		frappe.db.set_single_value("Coach Works AI Settings", "daily_limit", 1)
 		frappe.clear_cache(doctype="Coach Works AI Settings")
-		frappe.get_doc({"doctype": "AI Usage Log", "user": self.office, "outcome": "ok"}).insert()
+		self.ask_as(self.office)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.ask_as(self.office, "A second question")
+		self.assertIn("Today's question limit is reached.", str(caught.exception))
+		# another user has their own count
+		self.ask_as(self.other)
+
+	def test_limit_counts_questions_not_provider_calls(self):
+		frappe.db.set_single_value("Coach Works AI Settings", "daily_limit", 2)
+		frappe.clear_cache(doctype="Coach Works AI Settings")
+		for _i in range(5):
+			frappe.get_doc({"doctype": "AI Usage Log", "user": self.office, "outcome": "ok"}).insert()
+		self.ask_as(self.office)
+
+	def test_wait_for_pending_answer(self):
+		convo = frappe.get_doc({"doctype": "AI Conversation", "title": "t"})
+		convo.append("messages", {"role": "user", "content": "first"})
+		convo.insert()
+		frappe.db.set_value("AI Conversation", convo.name, "owner", self.office)
 		frappe.set_user(self.office)
 		with self.assertRaises(frappe.ValidationError) as caught:
-			api.ask("Hello")
-		self.assertIn("Today's question limit is reached.", str(caught.exception))
+			api.ask("second", conversation=convo.name)
+		self.assertIn("Please wait for the answer to your last question.", str(caught.exception))
+
+	def test_run_answers_the_given_row(self):
+		first = self.ask_as(self.office)["conversation"]
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("AI Conversation", first)
+		doc.append("messages", {"role": "user", "content": "newer question"})
+		doc.save()
+		target = doc.messages[0].name
+		with patch("coach_works.assistant.api.agent.answer", return_value=dict(ANSWER)) as answer:
+			api.run(first, self.office, target)
+		self.assertEqual(answer.call_args.args[0], "Which jobs are late?")
+		self.assertEqual(answer.call_args.args[1], [])
+		self.assertEqual(self.messages(first)[-1].role, "assistant")
+
+	def test_context_dropped_when_not_readable(self):
+		frappe.set_user(self.office)
+		name = api.ask(
+			"Hi", context_doctype="Coach Works AI Settings", context_name="Coach Works AI Settings"
+		)["conversation"]
+		self.assertFalse(frappe.db.get_value("AI Conversation", name, "context_doctype"))
 
 	def test_empty_message_throws(self):
 		frappe.set_user(self.office)
@@ -100,10 +138,9 @@ class TestAssistantApi(ERPNextTestSuite):
 		self.assertRaises(frappe.PermissionError, api.ask, "More", name)
 
 	def test_run_not_configured_answers_plainly(self):
-		result = self.ask_as(self.office)
-		with patch("coach_works.assistant.api.agent.answer", side_effect=providers.NotConfigured("x")):
-			api.run(result["conversation"], self.office)
-		self.assertEqual(self.messages(result["conversation"])[-1].content, api.NOT_SET_UP)
+		frappe.set_user(self.office)
+		name = api.ask("Which jobs are late?")["conversation"]
+		self.assertEqual(self.messages(name)[-1].content, api.NOT_SET_UP)
 
 	def test_run_provider_error_answers_plainly(self):
 		result = self.ask_as(self.office)
@@ -153,3 +190,9 @@ class TestAssistantApi(ERPNextTestSuite):
 		api.delete_old_conversations()
 		self.assertFalse(frappe.db.exists("AI Conversation", old.name))
 		self.assertTrue(frappe.db.exists("AI Conversation", new.name))
+
+	def test_retention_conversation_never_used(self):
+		old = frappe.get_doc({"doctype": "AI Conversation", "title": "never"}).insert()
+		frappe.db.set_value("AI Conversation", old.name, "creation", add_days(now_datetime(), -31))
+		api.delete_old_conversations()
+		self.assertFalse(frappe.db.exists("AI Conversation", old.name))
