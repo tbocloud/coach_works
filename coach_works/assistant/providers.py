@@ -23,15 +23,6 @@ CIRCUIT_KEY = "coach_works_assistant:circuit:{}"
 
 FAILOVER_KINDS = {"billing", "auth", "config", "rate_limit", "server", "timeout"}
 CIRCUIT_KINDS = {"billing", "auth", "config"}
-REASONS = {
-	"billing": "insufficient balance or quota",
-	"auth": "the API key was refused",
-	"config": "the model or base URL wasn't found",
-	"rate_limit": "rate limited",
-	"server": "the provider had an error",
-	"timeout": "no answer in time",
-	"invalid": "the request was rejected",
-}
 BILLING_WORDS = ("balance", "quota", "billing", "credit", "payment", "insufficient", "suspended")
 MODEL_MISSING_WORDS = ("model_not_found", "model not found", "does not exist", "unknown model")
 SECRET_PATTERN = re.compile(r"\b(sk|pk|key)-[\w*\-]{4,}", re.IGNORECASE)
@@ -71,8 +62,21 @@ class ProviderError(frappe.ValidationError):
 	@property
 	def summary(self) -> str:
 		status = f"HTTP {self.status}: " if self.status else ""
-		reason = _(REASONS.get(self.kind, self.kind))
+		reason = reason_text(self.kind)
 		return f"{reason} ({status}{self.detail})" if self.detail else reason
+
+
+def reason_text(kind: str) -> str:
+	"""A plain sentence for a failure kind, in the user's language."""
+	return {
+		"billing": _("insufficient balance or quota"),
+		"auth": _("the API key was refused"),
+		"config": _("the model or base URL wasn't found"),
+		"rate_limit": _("rate limited"),
+		"server": _("the provider had an error"),
+		"timeout": _("no answer in time"),
+		"invalid": _("the request was rejected"),
+	}.get(kind, kind)
 
 
 def redact(text, key: str | None = None) -> str:
@@ -98,22 +102,31 @@ def get_providers() -> list[Provider]:
 		order.append(settings.fallback_provider)
 	providers = []
 	for name in order:
-		row = rows[name]
-		key = get_decrypted_password("AI Assistant Provider", row.name, "api_key", raise_exception=False)
-		model = (row.chat_model or "").strip()
-		if not key or not model:
-			continue
-		providers.append(
-			Provider(
-				name,
-				(row.base_url or "").strip().rstrip("/"),
-				model,
-				key,
-				flt(row.input_price),
-				flt(row.output_price),
-			)
-		)
+		provider = provider_from_row(rows[name])
+		if provider:
+			providers.append(provider)
 	return providers
+
+
+def provider_from_row(row) -> Provider | None:
+	"""A usable Provider for a settings row, or None without a key or a model."""
+	# a pasted key often carries a trailing newline or spaces
+	key = "".join(
+		(
+			get_decrypted_password("AI Assistant Provider", row.name, "api_key", raise_exception=False) or ""
+		).split()
+	)
+	model = (row.chat_model or "").strip()
+	if not key or not model:
+		return None
+	return Provider(
+		row.provider_name,
+		(row.base_url or "").strip().rstrip("/"),
+		model,
+		key,
+		flt(row.input_price),
+		flt(row.output_price),
+	)
 
 
 # ---------- one request ----------
@@ -148,9 +161,11 @@ def error_detail(body) -> str:
 	return str(body.get("message") or "") if isinstance(body, dict) else ""
 
 
-def call(provider: Provider, messages: list[dict], tools: list[dict] | None) -> dict:
+def call(
+	provider: Provider, messages: list[dict], tools: list[dict] | None, max_tokens: int = MAX_TOKENS
+) -> dict:
 	"""One /chat/completions call: {"message", "input_tokens", "output_tokens"}."""
-	body = {"model": provider.model, "messages": messages, "max_tokens": MAX_TOKENS}
+	body = {"model": provider.model, "messages": messages, "max_tokens": max_tokens}
 	if tools:
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
@@ -161,9 +176,11 @@ def call(provider: Provider, messages: list[dict], tools: list[dict] | None) -> 
 			headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
 			timeout=REQUEST_TIMEOUT,
 		)
+	except requests.Timeout:
+		raise ProviderError(provider, "timeout", "Timeout") from None
 	except requests.RequestException as e:
-		# only the kind: the text can hold the request
-		raise ProviderError(provider, "timeout", type(e).__name__) from None
+		# only the class name: the text can hold the request
+		raise ProviderError(provider, "server", type(e).__name__) from None
 	if not response.ok:
 		try:
 			detail = error_detail(response.json())
@@ -200,6 +217,11 @@ def record_failure(error: ProviderError) -> None:
 		frappe.cache.set_value(
 			CIRCUIT_KEY.format(error.provider.name), error.kind, expires_in_sec=CIRCUIT_SECONDS
 		)
+
+
+def clear_circuits() -> None:
+	"""Un-pause every provider, so a fixed key or balance works at once."""
+	frappe.cache.delete_keys(CIRCUIT_KEY.format(""))
 
 
 def record_success(provider: Provider) -> None:
@@ -276,3 +298,26 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
 		record_success(provider)
 		return {"provider": provider.name, "model": provider.model, **result}
 	raise error
+
+
+@frappe.whitelist()
+def test(provider_name: str) -> dict:
+	"""One 1-token chat with a saved provider: {"ok": True} or {"ok": False, "kind", "message"}."""
+	frappe.only_for("System Manager")
+	rows = frappe.get_doc(SETTINGS).get("providers") or []
+	row = next((r for r in rows if r.provider_name == provider_name), None)
+	provider = provider_from_row(row) if row else None
+	if not provider:
+		return {
+			"ok": False,
+			"kind": "config",
+			"message": _("Save this provider with an API key and a model first."),
+		}
+	started = monotonic()
+	try:
+		result = call(provider, [{"role": "user", "content": "ping"}], None, max_tokens=1)
+	except ProviderError as e:
+		log_usage(provider, 0, 0, started, error=e.summary)
+		return {"ok": False, "kind": e.kind, "message": reason_text(e.kind)}
+	log_usage(provider, result["input_tokens"], result["output_tokens"], started)
+	return {"ok": True}

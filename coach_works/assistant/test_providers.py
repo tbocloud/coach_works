@@ -5,6 +5,7 @@ import requests
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.assistant import providers
+from coach_works.tests.factory import make_user
 
 SECRET = "sk-secret123456"
 
@@ -46,6 +47,10 @@ class TestProviders(ERPNextTestSuite):
 				},
 			)
 		settings.save()
+		self.clear_circuits()
+		self.addCleanup(self.clear_circuits)
+
+	def clear_circuits(self):
 		frappe.cache.delete_value([providers.CIRCUIT_KEY.format(n) for n in ("main", "backup")])
 
 	def logs(self):
@@ -80,6 +85,82 @@ class TestProviders(ERPNextTestSuite):
 			providers.chat([{"role": "user", "content": "x"}], None)
 		for row in self.logs():
 			self.assertNotIn("secret123456", row.error or "")
+
+	def test_key_without_prefix_not_in_error(self):
+		plain = "Zq8Xk2mLp0Rt5vNb"
+		settings = frappe.get_doc("Coach Works AI Settings")
+		settings.providers[0].api_key = plain
+		settings.save()
+		echo = {"error": {"message": f"bad credentials {plain}"}}
+		with patch.object(providers.requests, "post", return_value=reply(400, echo)):
+			with self.assertRaises(providers.ProviderError) as ctx:
+				providers.chat([{"role": "user", "content": "x"}], None)
+		self.assertNotIn(plain, str(ctx.exception))
+		for row in self.logs():
+			self.assertNotIn(plain, row.error or "")
+
+	def test_402_fails_over(self):
+		responses = [reply(402, {"error": {"message": "Insufficient Balance"}}), reply(200, ok_body())]
+		with patch.object(providers.requests, "post", side_effect=responses):
+			result = providers.chat([{"role": "user", "content": "x"}], None)
+		self.assertEqual(result["provider"], "backup")
+		self.assertEqual(self.logs()[0].outcome, "failed")
+
+	def test_key_whitespace_is_trimmed(self):
+		settings = frappe.get_doc("Coach Works AI Settings")
+		settings.providers[0].api_key = "  sk-pasted123456\n"
+		settings.save()
+		with patch.object(providers.requests, "post", return_value=reply(200, ok_body())) as post:
+			providers.chat([{"role": "user", "content": "x"}], None)
+		self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer sk-pasted123456")
+
+	def test_connection_errors_are_labelled_server(self):
+		for error in (
+			requests.ConnectionError("x"),
+			requests.exceptions.SSLError("x"),
+			requests.exceptions.MissingSchema("x"),
+		):
+			with patch.object(providers.requests, "post", side_effect=[error, reply(200, ok_body())]):
+				result = providers.chat([{"role": "user", "content": "x"}], None)
+			self.assertEqual(result["provider"], "backup")
+			self.assertEqual(self.logs()[-2].error.split(" (")[0], "the provider had an error")
+			frappe.db.delete("AI Usage Log")
+		with patch.object(providers.requests, "post", side_effect=requests.Timeout("x")):
+			with self.assertRaises(providers.ProviderError) as ctx:
+				providers.chat([{"role": "user", "content": "x"}], None)
+		self.assertEqual(ctx.exception.kind, "timeout")
+
+	def test_saving_settings_clears_the_pause(self):
+		with patch.object(
+			providers.requests, "post", return_value=reply(401, {"error": {"message": "bad key"}})
+		):
+			with self.assertRaises(providers.ProviderError):
+				providers.chat([{"role": "user", "content": "x"}], None)
+		self.assertTrue(frappe.cache.get_value(providers.CIRCUIT_KEY.format("main"), expires=True))
+		frappe.get_doc("Coach Works AI Settings").save()
+		self.assertFalse(frappe.cache.get_value(providers.CIRCUIT_KEY.format("main"), expires=True))
+
+	def test_connection_reports_kind(self):
+		with patch.object(
+			providers.requests, "post", return_value=reply(401, {"error": {"message": "bad key"}})
+		) as post:
+			result = providers.test("main")
+		self.assertEqual(result["ok"], False)
+		self.assertEqual(result["kind"], "auth")
+		self.assertNotIn("secret123456", str(result))
+		self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], 1)
+
+	def test_connection_ok_and_unknown_provider(self):
+		with patch.object(providers.requests, "post", return_value=reply(200, ok_body())):
+			self.assertEqual(providers.test("main"), {"ok": True})
+		self.assertEqual(providers.test("nope")["kind"], "config")
+
+	def test_connection_system_manager_only(self):
+		user = make_user("ai.tester@example.com", ["Coach Manager"])
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(user)
+		with self.assertRaises(frappe.PermissionError):
+			providers.test("main")
 
 	def test_not_configured(self):
 		settings = frappe.get_doc("Coach Works AI Settings")
