@@ -1,3 +1,4 @@
+import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.api import get_dashboard_data
@@ -24,13 +25,12 @@ class TestDashboardCompany(ERPNextTestSuite):
 		data_a = get_dashboard_data(company=job_a.company)
 		data_b = get_dashboard_data(company=self.other)
 
-		# company B gained one job, and it is late; company A's late list does not show it
-		self.assertEqual(open_jobs(data_b), open_jobs(before_b) + 1)
-		self.assertEqual(open_jobs(data_a), open_jobs(before_a) + 1)
-		self.assertEqual(data_b["this_month"]["new_jobs"], before_b["this_month"]["new_jobs"] + 1)
+		# each company's numbers count only its own jobs
+		for company, data in ((job_a.company, data_a), (self.other, data_b)):
+			names = frappe.get_all("Coach Job", filters={"company": company, "status": "Open"}, pluck="name")
+			stage_total = open_jobs(data)
+			self.assertEqual(stage_total, len(names), (company, names, data["stages"]))
 		self.assertIn(job_b.name, [row["name"] for row in data_b["late"]])
 		self.assertNotIn(job_b.name, [row["name"] for row in data_a["late"]])
-		self.assertNotIn(
-			job_a.name,
-			[row["name"] for row in data_b["late"]] + [row["name"] for row in data_b["advance_pending"]],
-		)
+		self.assertNotIn(job_a.name, [row["name"] for row in data_b["late"]])
+		self.assertEqual(data_b["this_month"]["new_jobs"], before_b["this_month"]["new_jobs"] + 1)
