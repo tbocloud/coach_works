@@ -41,6 +41,9 @@ class TestFlowCompany(ERPNextTestSuite):
 		self.fg_b = make_warehouse("Coach B FG", self.other)
 		self.wip_b = make_warehouse("Coach B WIP", self.other)
 		self.expense_b = make_expense_account("Coach B Warranty Expense", self.other)
+		# the workstation's own warehouse belongs to _Test Company
+		make_workstation(WORKSTATION, "Work In Progress - _TC")
+		make_operation("Fabrication", WORKSTATION)
 		self.settings.append(
 			"company_stores",
 			{
@@ -106,8 +109,6 @@ class TestFlowCompany(ERPNextTestSuite):
 		self.assertNotEqual(row.expense_account, self.settings.warranty_expense_account)
 
 	def test_subcontract_order_company(self):
-		make_workstation(WORKSTATION, "Work In Progress - _TC")
-		make_operation("Fabrication", WORKSTATION)
 		job = make_coach_job(company=self.other)
 		item = make_stock_item("_Test Coach B Material", rate=100)
 		make_stock_entry(
