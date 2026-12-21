@@ -1,0 +1,155 @@
+import json
+from unittest.mock import patch
+
+import frappe
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import add_days, now_datetime
+
+from coach_works.assistant import api, providers
+from coach_works.tests.factory import make_user
+
+ANSWER = {"content": "Two jobs are late.", "links": [], "tools_used": [], "guarded": False, "tokens": 15}
+
+
+class TestAssistantApi(ERPNextTestSuite):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.db.delete("AI Usage Log")
+		settings = frappe.get_doc("Coach Works AI Settings")
+		settings.update({"enabled": 1, "daily_limit": 50, "providers": [], "allowed_roles": []})
+		settings.save()
+		self.office = make_user("ai.office@example.com", ["Coach Office"])
+		self.other = make_user("ai.other@example.com", ["Coach Office"])
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def ask_as(self, user, message="Which jobs are late?", **kwargs):
+		frappe.set_user(user)
+		with patch("coach_works.assistant.api.agent.answer", return_value=dict(ANSWER)):
+			return api.ask(message, **kwargs)
+
+	def messages(self, name):
+		return frappe.get_doc("AI Conversation", name).messages
+
+	def test_not_allowed_role(self):
+		user = make_user("ai.nobody@example.com", ["Employee"])
+		frappe.set_user(user)
+		self.assertFalse(api.status()["allowed"])
+		self.assertRaises(frappe.PermissionError, api.ask, "Hello")
+
+	def test_disabled_refuses(self):
+		frappe.db.set_single_value("Coach Works AI Settings", "enabled", 0)
+		frappe.clear_cache(doctype="Coach Works AI Settings")
+		frappe.set_user(self.office)
+		self.assertRaises(frappe.PermissionError, api.ask, "Hello")
+
+	def test_status(self):
+		frappe.set_user(self.office)
+		status = api.status()
+		self.assertTrue(status["enabled"])
+		self.assertTrue(status["allowed"])
+		self.assertFalse(status["is_manager"])
+		self.assertFalse(status["configured"])
+		frappe.set_user(make_user("ai.mgr@example.com", ["Coach Manager"]))
+		self.assertTrue(api.status()["is_manager"])
+
+	def test_daily_limit(self):
+		frappe.db.set_single_value("Coach Works AI Settings", "daily_limit", 1)
+		frappe.clear_cache(doctype="Coach Works AI Settings")
+		frappe.get_doc({"doctype": "AI Usage Log", "user": self.office, "outcome": "ok"}).insert()
+		frappe.set_user(self.office)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			api.ask("Hello")
+		self.assertIn("Today's question limit is reached.", str(caught.exception))
+
+	def test_empty_message_throws(self):
+		frappe.set_user(self.office)
+		self.assertRaises(frappe.ValidationError, api.ask, "   ")
+
+	def test_message_capped(self):
+		result = self.ask_as(self.office, "x" * 3000)
+		self.assertEqual(len(self.messages(result["conversation"])[0].content), 2000)
+
+	def test_ask_stores_answer_and_history(self):
+		result = self.ask_as(self.office)
+		rows = self.messages(result["conversation"])
+		self.assertEqual([r.role for r in rows], ["user", "assistant"])
+		self.assertEqual(rows[1].content, ANSWER["content"])
+		frappe.set_user(self.office)
+		self.assertEqual(len(api.conversations()), 1)
+		self.assertEqual(len(api.conversation(result["conversation"])["messages"]), 2)
+
+	def test_history_is_last_ten_role_and_content(self):
+		first = self.ask_as(self.office)["conversation"]
+		for i in range(7):
+			self.ask_as(self.office, f"question {i}", conversation=first)
+		frappe.set_user(self.office)
+		with patch("coach_works.assistant.api.agent.answer", return_value=dict(ANSWER)) as answer:
+			api.ask("last one", conversation=first)
+		question, history, _context = answer.call_args.args
+		self.assertEqual(question, "last one")
+		self.assertEqual(len(history), 10)
+		for item in history:
+			self.assertEqual(set(item), {"role", "content"})
+
+	def test_conversation_owner_checked(self):
+		name = self.ask_as(self.office)["conversation"]
+		frappe.set_user(self.other)
+		self.assertRaises(frappe.PermissionError, api.conversation, name)
+		self.assertRaises(frappe.PermissionError, api.ask, "More", name)
+
+	def test_run_not_configured_answers_plainly(self):
+		result = self.ask_as(self.office)
+		with patch("coach_works.assistant.api.agent.answer", side_effect=providers.NotConfigured("x")):
+			api.run(result["conversation"], self.office)
+		self.assertEqual(self.messages(result["conversation"])[-1].content, api.NOT_SET_UP)
+
+	def test_run_provider_error_answers_plainly(self):
+		result = self.ask_as(self.office)
+		error = providers.ProviderError(
+			providers.Provider("p", "https://x", "m", "k", 0, 0), "timeout", "slow"
+		)
+		with patch("coach_works.assistant.api.agent.answer", side_effect=error):
+			api.run(result["conversation"], self.office)
+		self.assertEqual(self.messages(result["conversation"])[-1].content, api.NOT_ANSWERING)
+
+	def test_run_unexpected_error_does_not_raise(self):
+		result = self.ask_as(self.office)
+		with patch("coach_works.assistant.api.agent.answer", side_effect=RuntimeError("boom")):
+			api.run(result["conversation"], self.office)
+		self.assertEqual(self.messages(result["conversation"])[-1].content, api.WENT_WRONG)
+
+	def test_run_stores_no_tool_results(self):
+		answer = dict(
+			ANSWER, tools_used=["late_jobs"], guarded=True, links=[{"doctype": "Coach Job", "name": "CJ-1"}]
+		)
+		frappe.set_user(self.office)
+		with patch("coach_works.assistant.api.agent.answer", return_value=answer):
+			name = api.ask("Late?")["conversation"]
+		row = self.messages(name)[-1]
+		self.assertEqual(row.tools_used, "late_jobs")
+		self.assertEqual(row.guarded, 1)
+		self.assertEqual(json.loads(row.links)[0]["name"], "CJ-1")
+		self.assertNotIn("{", row.tools_used)
+
+	def test_job_runs_as_user(self):
+		seen = []
+
+		def fake(question, history, context):
+			seen.append(frappe.session.user)
+			return dict(ANSWER)
+
+		frappe.set_user(self.office)
+		with patch("coach_works.assistant.api.agent.answer", side_effect=fake):
+			api.ask("Who am I?")
+		self.assertEqual(seen, [self.office])
+
+	def test_retention(self):
+		old = frappe.get_doc({"doctype": "AI Conversation", "title": "old"}).insert()
+		new = frappe.get_doc({"doctype": "AI Conversation", "title": "new"}).insert()
+		frappe.db.set_value("AI Conversation", old.name, "last_used", add_days(now_datetime(), -31))
+		frappe.db.set_value("AI Conversation", new.name, "last_used", add_days(now_datetime(), -29))
+		api.delete_old_conversations()
+		self.assertFalse(frappe.db.exists("AI Conversation", old.name))
+		self.assertTrue(frappe.db.exists("AI Conversation", new.name))

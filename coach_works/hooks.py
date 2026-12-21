@@ -87,6 +87,8 @@ doc_events = {
 	},
 }
 
+scheduler_events = {"daily": ["coach_works.assistant.api.delete_old_conversations"]}
+
 permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}
 
 has_permission = {"Job Card": "coach_works.services.access.job_card_has_permission"}

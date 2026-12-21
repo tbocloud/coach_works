@@ -1,0 +1,220 @@
+"""Whitelisted API of the assistant: ask, background run, daily limit, retention."""
+
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import add_days, cint, now_datetime, today
+
+from coach_works.assistant import agent, providers
+from coach_works.assistant.providers import NotConfigured, ProviderError
+
+SETTINGS = "Coach Works AI Settings"
+EVENT = "coach_works_assistant"
+DEFAULT_ROLES = ("Coach Manager", "Coach Office", "Coach Supervisor", "System Manager")
+MANAGER_ROLES = ("System Manager", "Coach Manager")
+MAX_MESSAGE = 2000
+HISTORY_LIMIT = 10
+RETENTION_DAYS = 30
+NOT_SET_UP = "AI is not set up yet. Ask your administrator."
+NOT_ANSWERING = "The AI service is not answering right now. Please try again in a few minutes."
+WENT_WRONG = "Something went wrong. Please try again."
+
+
+def _settings():
+	return frappe.get_cached_doc(SETTINGS)
+
+
+def _allowed(user: str) -> bool:
+	if user == "Administrator":
+		return True
+	roles = {row.role for row in _settings().get("allowed_roles") or [] if row.role} or set(DEFAULT_ROLES)
+	return bool(roles & set(frappe.get_roles(user)))
+
+
+def _is_manager(user: str) -> bool:
+	return user == "Administrator" or bool(set(MANAGER_ROLES) & set(frappe.get_roles(user)))
+
+
+def _owned(name: str):
+	if not frappe.db.exists("AI Conversation", name):
+		frappe.throw(_("Conversation not found."), frappe.DoesNotExistError)
+	doc = frappe.get_doc("AI Conversation", name)
+	if doc.owner != frappe.session.user:
+		frappe.throw(_("Not permitted."), frappe.PermissionError)
+	return doc
+
+
+@frappe.whitelist()
+def status() -> dict:
+	user = frappe.session.user
+	settings = _settings()
+	return {
+		"enabled": bool(settings.enabled),
+		"allowed": _allowed(user),
+		"configured": bool(providers.get_providers()),
+		"is_manager": _is_manager(user),
+	}
+
+
+@frappe.whitelist()
+def ask(
+	message: str,
+	conversation: str | None = None,
+	context_doctype: str | None = None,
+	context_name: str | None = None,
+) -> dict:
+	user = frappe.session.user
+	settings = _settings()
+	if not settings.enabled:
+		frappe.throw(_("The assistant is not enabled."), frappe.PermissionError)
+	if not _allowed(user):
+		frappe.throw(_("You are not allowed to use the assistant."), frappe.PermissionError)
+
+	message = (message or "").strip()
+	if not message:
+		frappe.throw(_("Please type a question."))
+	message = message[:MAX_MESSAGE]
+
+	limit = cint(settings.daily_limit)
+	if (
+		limit
+		and frappe.db.count("AI Usage Log", {"user": user, "outcome": "ok", "creation": [">=", today()]})
+		>= limit
+	):
+		frappe.throw(_("Today's question limit is reached."))
+
+	if conversation:
+		doc = _owned(conversation)
+	else:
+		doc = frappe.new_doc("AI Conversation")
+		doc.title = message[:60]
+	if context_doctype and context_name:
+		doc.context_doctype = context_doctype
+		doc.context_name = context_name
+	doc.last_used = now_datetime()
+	doc.append("messages", {"role": "user", "content": message})
+	doc.save(ignore_permissions=True)
+	# the job must see the saved message
+	if not frappe.flags.in_test:
+		frappe.db.commit()  # nosemgrep  # audited: the enqueued job reads this row
+
+	job = frappe.enqueue(
+		"coach_works.assistant.api.run",
+		queue="short",
+		timeout=180,
+		now=bool(frappe.flags.in_test),
+		conversation=doc.name,
+		user=user,
+	)
+	return {"conversation": doc.name, "job": getattr(job, "id", None)}
+
+
+def _publish(user: str, conversation: str, state: str, message: str | None = None):
+	payload = {"conversation": conversation, "state": state}
+	if message:
+		payload["message"] = message
+	frappe.publish_realtime(EVENT, payload, user=user)
+
+
+def run(conversation: str, user: str):
+	"""Background job: answer the last question as `user`. Never raises."""
+	previous = frappe.session.user
+	try:
+		frappe.set_user(user)
+		_publish(user, conversation, "thinking")
+		doc = frappe.get_doc("AI Conversation", conversation)
+		rows = list(doc.messages)
+		question = rows[-1].content if rows else ""
+		history = [{"role": r.role, "content": r.content} for r in rows[:-1]][-HISTORY_LIMIT:]
+		context = (
+			{"doctype": doc.context_doctype, "name": doc.context_name}
+			if doc.context_doctype and doc.context_name
+			else None
+		)
+
+		state, shown = "done", None
+		try:
+			result = agent.answer(question, history, context)
+			row = {
+				"role": "assistant",
+				"content": result["content"],
+				"links": json.dumps(result.get("links") or []),
+				"tools_used": ",".join(result.get("tools_used") or []),
+				"guarded": cint(bool(result.get("guarded"))),
+				"tokens": cint(result.get("tokens")),
+			}
+			shown = result["content"]
+		except NotConfigured:
+			state, shown = "error", NOT_SET_UP
+			row = {"role": "assistant", "content": shown}
+		except ProviderError:
+			state, shown = "error", NOT_ANSWERING
+			row = {"role": "assistant", "content": shown}
+		except Exception:
+			frappe.log_error(title="AI assistant: run failed")
+			state, shown = "error", WENT_WRONG
+			row = {"role": "assistant", "content": shown}
+
+		doc.append("messages", row)
+		doc.last_used = now_datetime()
+		doc.save(ignore_permissions=True)
+		if not frappe.flags.in_test:
+			frappe.db.commit()  # nosemgrep  # audited: background job keeps its usage log rows
+		_publish(user, conversation, state, shown)
+	except Exception:
+		frappe.log_error(title="AI assistant: run failed")
+		try:
+			_publish(user, conversation, "error", WENT_WRONG)
+		except Exception:
+			pass
+	finally:
+		if frappe.session.user != previous:
+			frappe.set_user(previous)
+
+
+@frappe.whitelist()
+def conversations() -> list:
+	return frappe.get_all(
+		"AI Conversation",
+		filters={
+			"owner": frappe.session.user,
+			"last_used": [">=", add_days(now_datetime(), -RETENTION_DAYS)],
+		},
+		fields=["name", "title", "last_used"],
+		order_by="last_used desc",
+		limit=20,
+	)
+
+
+@frappe.whitelist()
+def conversation(name: str) -> dict:
+	doc = _owned(name)
+	messages = []
+	for row in doc.messages:
+		try:
+			links = json.loads(row.links) if isinstance(row.links, str) else (row.links or [])
+		except ValueError:
+			links = []
+		messages.append(
+			{
+				"role": row.role,
+				"content": row.content,
+				"links": links,
+				"tools_used": row.tools_used,
+				"creation": row.creation,
+			}
+		)
+	return {
+		"name": doc.name,
+		"title": doc.title,
+		"context_doctype": doc.context_doctype,
+		"context_name": doc.context_name,
+		"messages": messages,
+	}
+
+
+def delete_old_conversations():
+	cutoff = add_days(now_datetime(), -RETENTION_DAYS)
+	for name in frappe.get_all("AI Conversation", filters={"last_used": ["<", cutoff]}, pluck="name"):
+		frappe.delete_doc("AI Conversation", name, ignore_permissions=True, force=True)

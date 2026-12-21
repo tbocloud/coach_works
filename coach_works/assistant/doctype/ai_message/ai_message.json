@@ -8,6 +8,7 @@
   "content",
   "links",
   "tools_used",
+  "guarded",
   "draft",
   "tokens"
  ],
@@ -33,6 +34,11 @@
    "fieldname": "tools_used",
    "fieldtype": "Small Text",
    "label": "Tools Used"
+  },
+  {
+   "fieldname": "guarded",
+   "fieldtype": "Check",
+   "label": "Guarded"
   },
   {
    "fieldname": "draft",
