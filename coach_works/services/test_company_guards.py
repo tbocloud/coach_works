@@ -2,7 +2,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.events import sales_order_on_submit
-from coach_works.job_work.report import job_profitability
+from coach_works.job_work.report.job_profitability import job_profitability
 from coach_works.services.company import find_wip, has_company_settings
 from coach_works.services.projects import ensure_project
 from coach_works.services.selling import accept_quotation, make_quotation
@@ -51,6 +51,7 @@ class TestCompanyGuards(ERPNextTestSuite):
 		estimate = make_estimate(job.name)
 		quotation = frappe.get_doc("Quotation", make_quotation(estimate.name))
 		quotation.submit()
+		job.reload()
 		job.company = self.other
 		job.save()
 		with self.assertRaises(frappe.ValidationError) as ctx:
@@ -77,6 +78,7 @@ class TestCompanyGuards(ERPNextTestSuite):
 		job = make_coach_job()
 		estimate = make_estimate(job.name)
 		self.assertEqual(estimate.company, COMPANY)
+		job.reload()
 		job.company = self.other
 		job.save()
 		self.assertEqual(frappe.db.get_value("Build Estimate", estimate.name, "company"), self.other)

@@ -29,10 +29,14 @@ def ensure_project(job: str) -> str:
 		if project:
 			return project
 
+	project_name = doc.title or doc.name
+	if frappe.db.exists("Project", {"project_name": project_name}):
+		# project names are unique: the same vehicle in another company gets the company in its name
+		project_name = f"{project_name} - {doc.company}"
 	project = frappe.get_doc(
 		{
 			"doctype": "Project",
-			"project_name": doc.title or doc.name,
+			"project_name": project_name,
 			"company": doc.company,
 			"customer": doc.customer,
 			"coach_job": doc.name,
