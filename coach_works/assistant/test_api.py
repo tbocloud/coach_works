@@ -15,6 +15,8 @@ class TestAssistantApi(ERPNextTestSuite):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.db.delete("AI Usage Log")
+		frappe.db.delete("AI Message")
+		frappe.db.delete("AI Conversation")
 		settings = frappe.get_doc("Coach Works AI Settings")
 		settings.update({"enabled": 1, "daily_limit": 50, "providers": [], "allowed_roles": []})
 		settings.save()
