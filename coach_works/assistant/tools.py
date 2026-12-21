@@ -76,7 +76,7 @@ def _describe_doctype(doctype):
 		{"fieldname": f.fieldname, "label": f.label, "type": f.fieldtype, "options": f.options}
 		for f in _readable_fields(doctype).values()
 	]
-	return {"doctype": doctype, "label": frappe.get_meta(doctype).get_label(), "fields": fields}
+	return {"doctype": doctype, "label": frappe._(doctype), "fields": fields}
 
 
 def _default_fields(doctype: str, readable: dict) -> list:
@@ -149,7 +149,7 @@ def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 			and parts[0] in readable
 			and (len(parts) == 1 or parts[1].lower() in ("asc", "desc"))
 		):
-			kwargs["order_by"] = f"`{parts[0]}` {parts[1] if len(parts) == 2 else 'asc'}"
+			kwargs["order_by"] = f"{parts[0]} {parts[1].lower() if len(parts) == 2 else 'asc'}"
 		else:
 			raise ValueError("order_by must be '<readable field> [asc|desc]'")
 	return frappe.get_list(doctype, **kwargs)

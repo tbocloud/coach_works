@@ -167,6 +167,10 @@ class TestTools(ERPNextTestSuite):
 		data = self.call("get_record", doctype="Build Template", name=name)
 		self.assertTrue(data["materials"])
 		self.assertIn("item_code", data["materials"][0])
+		self.assertIn("rate", data["materials"][0])
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		data = self.call("get_record", doctype="Build Template", name=name)
+		self.assertIn("item_code", data["materials"][0])
 		self.assertNotIn("rate", data["materials"][0])
 
 	def test_child_table_over_50_rows_dropped(self):
