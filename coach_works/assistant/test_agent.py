@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import today
 
 from coach_works.assistant import agent
 from coach_works.tests.factory import setup_coach_settings
@@ -27,11 +28,14 @@ class TestAgent(ERPNextTestSuite):
 	def setUp(self):
 		setup_coach_settings()
 
-	def run_agent(self, responses, question="Which jobs are late?", history=None, context=None):
+	def run_agent(
+		self, responses, question="Which jobs are late?", history=None, context=None, tool_result=LATE
+	):
 		with (
 			patch("coach_works.assistant.agent.providers.chat", side_effect=responses) as chat,
-			patch("coach_works.assistant.agent.tools.run", return_value=LATE),
+			patch("coach_works.assistant.agent.tools.run", return_value=tool_result) as run,
 		):
+			self.run_mock = run
 			result = agent.answer(question, history or [], context)
 		return result, chat
 
@@ -88,3 +92,64 @@ class TestAgent(ERPNextTestSuite):
 			history=[{"role": "user", "content": "tell me about 77"}],
 		)
 		self.assertFalse(result["guarded"])
+
+	def test_empty_final_answer_falls_back(self):
+		responses = [reply(calls=[("late_jobs", {})]) for _ in range(7)]
+		result, _chat = self.run_agent(responses)
+		self.assertEqual(result["content"], agent.FALLBACK_EN)
+		result, _chat = self.run_agent(responses, question="വൈകിയ ജോലികൾ ഏതൊക്കെ?")
+		self.assertEqual(result["content"], agent.FALLBACK_ML)
+
+	def test_skill_links_use_job_or_coach_job_not_name(self):
+		invoices = json.dumps(
+			{"invoices": [{"name": "SINV-1", "coach_job": "CJ-9"}, {"name": "SINV-2", "coach_job": None}]}
+		)
+		result, _chat = self.run_agent(
+			[reply(calls=[("balance_to_collect", {})]), reply("Done.")], tool_result=invoices
+		)
+		self.assertEqual([(l["doctype"], l["name"]) for l in result["links"]], [("Coach Job", "CJ-9")])
+
+	def test_late_jobs_rows_link_by_name(self):
+		late = json.dumps({"count": 1, "jobs": [{"name": "CJ-5", "title": "Bus"}]})
+		result, _chat = self.run_agent([reply(calls=[("late_jobs", {})]), reply("Done.")], tool_result=late)
+		self.assertEqual([l["name"] for l in result["links"]], ["CJ-5"])
+
+	def test_get_record_links_only_the_record(self):
+		record = json.dumps({"name": "CJ-1", "title": "Bus", "items": [{"name": "row1"}, {"name": "row2"}]})
+		result, _chat = self.run_agent(
+			[reply(calls=[("get_record", {"doctype": "Coach Job", "name": "CJ-1"})]), reply("Done.")],
+			tool_result=record,
+		)
+		self.assertEqual([(l["doctype"], l["name"]) for l in result["links"]], [("Coach Job", "CJ-1")])
+
+	def test_links_capped_and_deduplicated(self):
+		rows = [{"name": f"CJ-{i}"} for i in (1, 1, 2, 3, 3, 4, 5, 6, 7)]
+		result, _chat = self.run_agent(
+			[reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")],
+			tool_result=json.dumps(rows),
+		)
+		self.assertEqual([l["name"] for l in result["links"]], ["CJ-1", "CJ-2", "CJ-3", "CJ-4", "CJ-5"])
+
+	def test_todays_date_is_known(self):
+		result, _chat = self.run_agent([reply(f"Today is {today()}.")], question="What is the date?")
+		self.assertFalse(result["guarded"])
+		self.assertIn(today(), result["content"])
+
+	def test_bad_arguments_do_not_run_the_tool(self):
+		bad = reply()
+		bad["message"]["tool_calls"] = [
+			{"id": "c1", "type": "function", "function": {"name": "late_jobs", "arguments": "{oops"}}
+		]
+		result, chat = self.run_agent([bad, reply("Done.")])
+		self.run_mock.assert_not_called()
+		tool_message = chat.call_args_list[1].args[0][-1]
+		self.assertIn("error", json.loads(tool_message["content"]))
+
+	def test_malformed_tool_call_is_skipped(self):
+		bad = reply()
+		bad["message"]["tool_calls"] = [{"type": "function"}]
+		result, chat = self.run_agent([bad, reply("Done.")])
+		self.run_mock.assert_not_called()
+		self.assertEqual(result["content"], "Done.")
+		tool_message = chat.call_args_list[1].args[0][-1]
+		self.assertTrue(tool_message["tool_call_id"])
