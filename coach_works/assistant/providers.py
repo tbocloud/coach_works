@@ -300,7 +300,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
 	raise error
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def test(provider_name: str) -> dict:
 	"""One 1-token chat with a saved provider: {"ok": True} or {"ok": False, "kind", "message"}."""
 	frappe.only_for("System Manager")
