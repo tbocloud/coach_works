@@ -156,7 +156,7 @@ class TestProviders(ERPNextTestSuite):
 		self.assertEqual(providers.test("nope")["kind"], "config")
 
 	def test_connection_is_post_only(self):
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[providers.test], ["POST"])
+		self.assertEqual(list(frappe.allowed_http_methods_for_whitelisted_func[providers.test]), ["POST"])
 
 	def test_connection_system_manager_only(self):
 		user = make_user("ai.tester@example.com", ["Coach Manager"])
