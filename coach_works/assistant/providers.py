@@ -7,6 +7,7 @@ a log or an error: every failure text goes through `redact` first.
 import re
 from dataclasses import dataclass, field
 from time import monotonic
+from urllib.parse import urlparse
 
 import frappe
 import requests
@@ -17,6 +18,8 @@ from frappe.utils.password import get_decrypted_password
 SETTINGS = "Coach Works AI Settings"
 REQUEST_TIMEOUT = 60
 MAX_TOKENS = 2048
+# OpenAI's newer models refuse max_tokens; other OpenAI-compatible services may not know the new name
+COMPLETION_TOKENS_HOSTS = {"api.openai.com"}
 
 CIRCUIT_SECONDS = 30 * 60
 CIRCUIT_KEY = "coach_works_assistant:circuit:{}"
@@ -161,11 +164,20 @@ def error_detail(body) -> str:
 	return str(body.get("message") or "") if isinstance(body, dict) else ""
 
 
+def token_limit_name(provider: Provider) -> str:
+	"""The request field that caps the answer length for this provider."""
+	try:
+		host = (urlparse(provider.base_url).hostname or "").lower()
+	except ValueError:
+		host = ""
+	return "max_completion_tokens" if host in COMPLETION_TOKENS_HOSTS else "max_tokens"
+
+
 def call(
 	provider: Provider, messages: list[dict], tools: list[dict] | None, max_tokens: int = MAX_TOKENS
 ) -> dict:
 	"""One /chat/completions call: {"message", "input_tokens", "output_tokens"}."""
-	body = {"model": provider.model, "messages": messages, "max_tokens": max_tokens}
+	body = {"model": provider.model, "messages": messages, token_limit_name(provider): max_tokens}
 	if tools:
 		body["tools"] = tools
 		body["tool_choice"] = "auto"

@@ -150,6 +150,19 @@ class TestProviders(ERPNextTestSuite):
 		self.assertNotIn("secret123456", str(result))
 		self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], 1)
 
+	def test_openai_gets_max_completion_tokens(self):
+		openai = providers.Provider("o", "https://api.openai.com/v1", "gpt-5", SECRET)
+		other = providers.Provider("d", "https://api.deepseek.com", "deepseek-chat", SECRET)
+		with patch.object(providers.requests, "post", return_value=reply(200, ok_body())) as post:
+			providers.call(openai, [{"role": "user", "content": "x"}], None, max_tokens=7)
+			body = post.call_args.kwargs["json"]
+			self.assertEqual(body["max_completion_tokens"], 7)
+			self.assertNotIn("max_tokens", body)
+			providers.call(other, [{"role": "user", "content": "x"}], None, max_tokens=7)
+			body = post.call_args.kwargs["json"]
+			self.assertEqual(body["max_tokens"], 7)
+			self.assertNotIn("max_completion_tokens", body)
+
 	def test_connection_ok_and_unknown_provider(self):
 		with patch.object(providers.requests, "post", return_value=reply(200, ok_body())):
 			self.assertEqual(providers.test("main"), {"ok": True})
