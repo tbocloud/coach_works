@@ -7,7 +7,7 @@ from frappe import _
 from frappe.query_builder.functions import Count
 from frappe.utils import add_days, add_to_date, cint, get_datetime, now_datetime, today
 
-from coach_works.assistant import agent, providers
+from coach_works.assistant import agent, messages, providers
 from coach_works.assistant.providers import NotConfigured, ProviderError
 
 SETTINGS = "Coach Works AI Settings"
@@ -18,9 +18,10 @@ MAX_MESSAGE = 2000
 HISTORY_LIMIT = 10
 PENDING_SECONDS = 300
 RETENTION_DAYS = 30
-NOT_SET_UP = "AI is not set up yet. Ask your administrator."
-NOT_ANSWERING = "The AI service is not answering right now. Please try again in a few minutes."
-WENT_WRONG = "Something went wrong. Please try again."
+# the English sentences; messages.text picks Malayalam for a Malayalam question
+NOT_SET_UP = messages.english("not_set_up")
+NOT_ANSWERING = messages.english("not_answering")
+WENT_WRONG = messages.english("went_wrong")
 
 
 def _settings():
@@ -110,12 +111,12 @@ def ask(
 
 	limit = cint(settings.daily_limit)
 	if limit and _questions_today(user) >= limit:
-		frappe.throw(_("Today's question limit is reached."))
+		frappe.throw(messages.text("daily_limit", message))
 
 	if conversation:
 		doc = _owned(conversation)
 		if _awaiting_answer(doc):
-			frappe.throw(_("Please wait for the answer to your last question."))
+			frappe.throw(messages.text("please_wait", message))
 	else:
 		doc = frappe.new_doc("AI Conversation")
 		doc.title = message[:60]
@@ -153,6 +154,7 @@ def _publish(user: str, conversation: str, state: str, message: str | None = Non
 def run(conversation: str, user: str, message_row: str | None = None):
 	"""Background job: answer one question as `user`. Never raises."""
 	previous = frappe.session.user
+	question = ""
 	try:
 		frappe.set_user(user)  # nosemgrep  # audited: the job runs as the user who asked
 		_publish(user, conversation, "thinking")
@@ -180,14 +182,14 @@ def run(conversation: str, user: str, message_row: str | None = None):
 			}
 			shown = result["content"]
 		except NotConfigured:
-			state, shown = "error", NOT_SET_UP
+			state, shown = "error", messages.text("not_set_up", question)
 			row = {"role": "assistant", "content": shown}
 		except ProviderError:
-			state, shown = "error", NOT_ANSWERING
+			state, shown = "error", messages.text("not_answering", question)
 			row = {"role": "assistant", "content": shown}
 		except Exception:
 			frappe.log_error(title="AI assistant: run failed")
-			state, shown = "error", WENT_WRONG
+			state, shown = "error", messages.text("went_wrong", question)
 			row = {"role": "assistant", "content": shown}
 
 		# reload so a save made while the model was thinking is not overwritten
@@ -202,7 +204,7 @@ def run(conversation: str, user: str, message_row: str | None = None):
 	except Exception:
 		frappe.log_error(title="AI assistant: run failed")
 		try:
-			_publish(user, conversation, "error", WENT_WRONG)
+			_publish(user, conversation, "error", messages.text("went_wrong", question))
 		except Exception:
 			pass
 	finally:

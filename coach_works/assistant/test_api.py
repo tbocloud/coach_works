@@ -5,7 +5,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_days, add_to_date, now_datetime
 
-from coach_works.assistant import api, providers
+from coach_works.assistant import api, messages, providers
 from coach_works.tests.factory import make_user
 
 ANSWER = {"content": "Two jobs are late.", "links": [], "tools_used": [], "guarded": False, "tokens": 15}
@@ -65,6 +65,15 @@ class TestAssistantApi(ERPNextTestSuite):
 		self.assertIn("Today's question limit is reached.", str(caught.exception))
 		# another user has their own count
 		self.ask_as(self.other)
+
+	def test_daily_limit_in_malayalam(self):
+		frappe.db.set_single_value("Coach Works AI Settings", "daily_limit", 1)
+		frappe.clear_cache(doctype="Coach Works AI Settings")
+		self.ask_as(self.office)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.ask_as(self.office, "വൈകിയ ജോലികൾ ഏതൊക്കെ?")
+		self.assertIn(messages.TEXTS["daily_limit"][1], str(caught.exception))
+		self.assertNotIn("Today's question limit", str(caught.exception))
 
 	def test_limit_counts_questions_not_provider_calls(self):
 		frappe.db.set_single_value("Coach Works AI Settings", "daily_limit", 2)
@@ -188,6 +197,11 @@ class TestAssistantApi(ERPNextTestSuite):
 		frappe.set_user(self.office)
 		name = api.ask("Which jobs are late?")["conversation"]
 		self.assertEqual(self.messages(name)[-1].content, api.NOT_SET_UP)
+
+	def test_run_not_configured_answers_in_malayalam(self):
+		frappe.set_user(self.office)
+		name = api.ask("വൈകിയ ജോലികൾ ഏതൊക്കെ?")["conversation"]
+		self.assertEqual(self.messages(name)[-1].content, messages.TEXTS["not_set_up"][1])
 
 	def test_run_provider_error_answers_plainly(self):
 		result = self.ask_as(self.office)
