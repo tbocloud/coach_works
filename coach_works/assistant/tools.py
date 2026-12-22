@@ -1,0 +1,342 @@
+"""Generic read-only tools the assistant can call.
+
+Every tool runs as the current session user through frappe.get_list, frappe.get_doc and
+frappe.has_permission. Nothing here writes, and nothing uses ignore_permissions.
+"""
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import frappe
+
+MAX_RESULT_CHARS = 12000
+MAX_LIMIT = 100
+MAX_CHILD_ROWS = 50
+NUMERIC_TYPES = ("Currency", "Float", "Int", "Percent", "Long Int")
+MONEY_ROLES = {"Coach Manager", "Coach Office", "System Manager", "Accounts User", "Accounts Manager"}
+MONEY_NUMBER_TYPES = ("Float", "Percent")
+MONEY_NAME_RE = re.compile("rate|cost|price|margin|amount|valuation")
+SKIP_TYPES = ("Section Break", "Column Break", "Tab Break", "HTML", "Button", "Image", "Fold", "Heading")
+
+
+@dataclass
+class Tool:
+	name: str
+	description: str
+	parameters: dict
+	run: Callable
+
+
+TOOLS: dict[str, Tool] = {}
+
+
+def register(tool: Tool):
+	TOOLS[tool.name] = tool
+
+
+def money_hidden(user=None) -> bool:
+	"""A Coach Supervisor without any role that may see money (Coach Worker does not count)."""
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return False
+	roles = set(frappe.get_roles(user))
+	return "Coach Supervisor" in roles and not roles & MONEY_ROLES
+
+
+def is_money(df) -> bool:
+	"""A Currency field, or a Float or Percent field named like a rate, cost, price or margin."""
+	if not df:
+		return False
+	if df.fieldtype == "Currency":
+		return True
+	return df.fieldtype in MONEY_NUMBER_TYPES and bool(MONEY_NAME_RE.search(df.fieldname or ""))
+
+
+def _readable_fields(doctype: str, parenttype: str | None = None) -> dict:
+	"""fieldname -> docfield for fields the session user may read."""
+	meta = frappe.get_meta(doctype)
+	levels = meta.get_permlevel_access("read", parenttype=parenttype)
+	hide_money = money_hidden()
+	out = {}
+	for df in meta.fields:
+		if df.fieldtype in SKIP_TYPES or df.permlevel not in levels:
+			continue
+		if hide_money and is_money(df):
+			continue
+		out[df.fieldname] = df
+	for name, ftype in (
+		("name", "Data"),
+		("creation", "Datetime"),
+		("modified", "Datetime"),
+		("owner", "Data"),
+	):
+		out.setdefault(name, frappe._dict(fieldname=name, fieldtype=ftype, label=name.title(), options=None))
+	return out
+
+
+def _check_read(doctype: str):
+	if not frappe.has_permission(doctype, "read"):
+		raise frappe.PermissionError
+
+
+def _describe_doctype(doctype):
+	_check_read(doctype)
+	fields = [
+		{"fieldname": f.fieldname, "label": f.label, "type": f.fieldtype, "options": f.options}
+		for f in _readable_fields(doctype).values()
+	]
+	return {"doctype": doctype, "label": frappe._(doctype), "fields": fields}
+
+
+def _default_fields(doctype: str, readable: dict) -> list:
+	meta = frappe.get_meta(doctype)
+	wanted = ["name"]
+	if meta.title_field:
+		wanted.append(meta.title_field)
+	wanted += [f.fieldname for f in meta.fields if f.in_list_view]
+	seen = []
+	for f in wanted:
+		if f in readable and f not in seen:
+			seen.append(f)
+	return seen
+
+
+def _check_filters(doctype: str, filters, readable: dict):
+	"""Normalise filters to [doctype, field, operator, value] lists and check every field is readable."""
+	if not filters:
+		return None
+	if isinstance(filters, str):
+		filters = json.loads(filters)
+	rows = []
+	if isinstance(filters, dict):
+		for field, cond in filters.items():
+			if isinstance(cond, list | tuple):
+				if len(cond) != 2:
+					raise ValueError(f"Cannot filter on {field}")
+				rows.append([doctype, field, cond[0], cond[1]])
+			else:
+				rows.append([doctype, field, "=", cond])
+	elif isinstance(filters, list | tuple):
+		for f in filters:
+			if not isinstance(f, list | tuple) or len(f) not in (3, 4):
+				raise ValueError("Cannot filter on this condition")
+			rows.append([doctype, *f] if len(f) == 3 else list(f))
+	else:
+		raise ValueError("Cannot filter on this condition")
+
+	meta = frappe.get_meta(doctype)
+	for dt, field, _op, _value in rows:
+		if dt == doctype:
+			allowed = readable
+		else:
+			table = next((t for t in meta.get_table_fields() if t.options == dt), None)
+			if not table or table.fieldname not in readable:
+				raise ValueError(f"Cannot filter on {field}")
+			allowed = _readable_fields(dt, parenttype=doctype)
+		if not isinstance(field, str) or field not in allowed:
+			raise ValueError(f"Cannot filter on {field}")
+	return rows
+
+
+def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
+	_check_read(doctype)
+	readable = _readable_fields(doctype)
+	fields = [f for f in (fields or []) if f in readable] or _default_fields(doctype, readable)
+	try:
+		limit = max(1, min(int(limit or 20), MAX_LIMIT))
+	except (TypeError, ValueError):
+		limit = 20
+	kwargs = {
+		"fields": fields,
+		"filters": _check_filters(doctype, filters, readable),
+		"limit_page_length": limit,
+	}
+	if order_by:
+		parts = str(order_by).split()
+		if (
+			len(parts) in (1, 2)
+			and parts[0] in readable
+			and (len(parts) == 1 or parts[1].lower() in ("asc", "desc"))
+		):
+			kwargs["order_by"] = f"{parts[0]} {parts[1].lower() if len(parts) == 2 else 'asc'}"
+		else:
+			raise ValueError("order_by must be '<readable field> [asc|desc]'")
+	return frappe.get_list(doctype, **kwargs)
+
+
+def _get_record(doctype, name):
+	if not frappe.has_permission(doctype, "read", doc=name):
+		raise frappe.PermissionError
+	doc = frappe.get_doc(doctype, name)
+	readable = _readable_fields(doctype)
+	data = doc.as_dict(no_nulls=True)
+	meta = frappe.get_meta(doctype)
+	table_names = {df.fieldname for df in meta.get_table_fields()}
+	out = {k: v for k, v in data.items() if k in readable and k not in table_names}
+	for df in meta.get_table_fields():
+		rows = data.get(df.fieldname) or []
+		if df.fieldname not in readable or len(rows) > MAX_CHILD_ROWS:
+			continue
+		child_readable = _readable_fields(df.options, parenttype=doctype)
+		out[df.fieldname] = [{k: v for k, v in row.items() if k in child_readable} for row in rows]
+	return out
+
+
+def _count_by(doctype, group_by, filters=None, sum_field=None):
+	_check_read(doctype)
+	readable = _readable_fields(doctype)
+	if group_by not in readable:
+		raise ValueError(f"Cannot group by {group_by}")
+	fields = [group_by, {"COUNT": "name", "as": "count"}]
+	if sum_field:
+		df = readable.get(sum_field)
+		if not df or df.fieldtype not in NUMERIC_TYPES:
+			raise ValueError(f"Cannot sum {sum_field}")
+		fields.append({"SUM": sum_field, "as": "total"})
+	rows = frappe.get_list(
+		doctype,
+		fields=fields,
+		filters=_check_filters(doctype, filters, readable),
+		group_by=group_by,
+		limit_page_length=MAX_LIMIT,
+	)
+	return sorted(rows, key=lambda r: r["count"], reverse=True)
+
+
+def _count_by_checked(doctype, group_by, filters=None, sum_field=None):
+	if sum_field and money_hidden():
+		if is_money(frappe.get_meta(doctype).get_field(sum_field)):
+			raise ValueError("Not available for your role")
+	return _count_by(doctype, group_by, filters, sum_field)
+
+
+_FILTERS = {
+	"description": 'Filters as a dict, e.g. {"status": "Open"}, or a list of [field, operator, value].',
+	"anyOf": [{"type": "object"}, {"type": "array"}],
+}
+
+register(
+	Tool(
+		"describe_doctype",
+		"List the fields of a DocType that the current user can read.",
+		{
+			"type": "object",
+			"properties": {"doctype": {"type": "string"}},
+			"required": ["doctype"],
+		},
+		_describe_doctype,
+	)
+)
+register(
+	Tool(
+		"find_records",
+		"List records of a DocType the user can read. Limit is capped at 100.",
+		{
+			"type": "object",
+			"properties": {
+				"doctype": {"type": "string"},
+				"filters": _FILTERS,
+				"fields": {"type": "array", "items": {"type": "string"}},
+				"order_by": {"type": "string", "description": "e.g. 'modified desc'"},
+				"limit": {"type": "integer"},
+			},
+			"required": ["doctype"],
+		},
+		_find_records,
+	)
+)
+register(
+	Tool(
+		"get_record",
+		"Get one record the user can read, with its readable fields and child rows.",
+		{
+			"type": "object",
+			"properties": {"doctype": {"type": "string"}, "name": {"type": "string"}},
+			"required": ["doctype", "name"],
+		},
+		_get_record,
+	)
+)
+register(
+	Tool(
+		"count_by",
+		"Count records grouped by a field, optionally summing a numeric field.",
+		{
+			"type": "object",
+			"properties": {
+				"doctype": {"type": "string"},
+				"group_by": {"type": "string"},
+				"filters": _FILTERS,
+				"sum_field": {"type": "string"},
+			},
+			"required": ["doctype", "group_by"],
+		},
+		_count_by_checked,
+	)
+)
+
+
+def _load_skills():
+	try:
+		import coach_works.assistant.skills  # registers skills
+	except ModuleNotFoundError as e:
+		if e.name != "coach_works.assistant.skills":
+			raise
+
+
+def schemas(user=None) -> list:
+	_load_skills()
+	return [
+		{
+			"type": "function",
+			"function": {"name": t.name, "description": t.description, "parameters": t.parameters},
+		}
+		for t in TOOLS.values()
+	]
+
+
+def _dump(result) -> str:
+	def dumps(value):
+		return json.dumps(value, default=str, ensure_ascii=False)
+
+	text = dumps(result)
+	if len(text) <= MAX_RESULT_CHARS:
+		return text
+	if isinstance(result, list):
+		rows = list(result)
+		while rows:
+			rows.pop()
+			text = dumps({"rows": rows, "truncated": True})
+			if len(text) <= MAX_RESULT_CHARS:
+				return text
+		return dumps({"rows": [], "truncated": True})
+	if isinstance(result, dict):
+		kept = dict(result)
+		while kept:
+			biggest = max(kept, key=lambda k: len(dumps(kept[k])))
+			kept.pop(biggest)
+			text = dumps({**kept, "truncated": True})
+			if len(text) <= MAX_RESULT_CHARS:
+				return text
+	return dumps({"truncated": True})
+
+
+def run(name: str, arguments) -> str:
+	try:
+		_load_skills()
+		tool = TOOLS.get(name)
+		if not tool:
+			return json.dumps({"error": f"Unknown tool: {name}"})
+		if isinstance(arguments, str):
+			arguments = json.loads(arguments or "{}")
+		if not isinstance(arguments, dict):
+			return json.dumps({"error": "Arguments must be a JSON object"})
+		return _dump(tool.run(**arguments))
+	except frappe.PermissionError:
+		frappe.clear_messages()
+		return json.dumps({"error": "Not permitted"})
+	except Exception as e:
+		frappe.clear_messages()
+		return json.dumps({"error": str(e) or e.__class__.__name__})

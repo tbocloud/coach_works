@@ -32,12 +32,19 @@ extend_doctype_class = {
 }
 
 # Cockpit dashboards on top of the ERPNext, GST and HR workspaces (see coach_works/dashboards/cockpit.py)
-app_include_css = ["coach_works_cockpit.bundle.css"]
-extend_bootinfo = "coach_works.dashboards.cockpit.extend_bootinfo"
+app_include_css = ["coach_works_cockpit.bundle.css", "coach_works_assistant.bundle.css"]
+app_include_js = ["coach_works_assistant.bundle.js"]
+extend_bootinfo = [
+	"coach_works.dashboards.cockpit.extend_bootinfo",
+	"coach_works.assistant.flow_switch.extend_bootinfo",
+]
+# runs after Frappe's own hooks, so it can remove the Flow launcher they add (see assistant/flow_switch.py)
+after_request = ["coach_works.assistant.flow_switch.after_request"]
 override_whitelisted_methods = {
 	"frappe.desk.desktop.get_desktop_page": "coach_works.dashboards.cockpit.get_desktop_page",
 }
 
+before_uninstall = "coach_works.assistant.flow_switch.restore_all"
 after_install = "coach_works.install.after_install"
 after_migrate = "coach_works.install.after_migrate"
 
@@ -86,6 +93,8 @@ doc_events = {
 		"on_submit": "coach_works.events.quality_inspection_on_submit",
 	},
 }
+
+scheduler_events = {"daily": ["coach_works.assistant.api.delete_old_conversations"]}
 
 permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}
 

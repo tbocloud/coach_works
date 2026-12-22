@@ -1,0 +1,67 @@
+{
+ "actions": [],
+ "creation": "2026-12-20 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "role",
+  "content",
+  "links",
+  "tools_used",
+  "guarded",
+  "draft",
+  "tokens"
+ ],
+ "fields": [
+  {
+   "fieldname": "role",
+   "fieldtype": "Select",
+   "label": "Role",
+   "options": "user\nassistant",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "content",
+   "fieldtype": "Long Text",
+   "label": "Content"
+  },
+  {
+   "fieldname": "links",
+   "fieldtype": "JSON",
+   "label": "Links"
+  },
+  {
+   "fieldname": "tools_used",
+   "fieldtype": "Small Text",
+   "label": "Tools Used"
+  },
+  {
+   "fieldname": "guarded",
+   "fieldtype": "Check",
+   "label": "Guarded"
+  },
+  {
+   "fieldname": "draft",
+   "fieldtype": "JSON",
+   "label": "Draft",
+   "description": "Not used in phase 1"
+  },
+  {
+   "fieldname": "tokens",
+   "fieldtype": "Int",
+   "label": "Tokens"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-20 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Assistant",
+ "name": "AI Message",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "istable": 1
+}
