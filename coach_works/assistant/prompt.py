@@ -6,11 +6,33 @@ import frappe
 from frappe.utils import get_fullname, today
 
 
+def _companies() -> list[str]:
+	"""The companies the session user can see."""
+	try:
+		return frappe.get_list("Company", pluck="name", order_by="name asc", limit_page_length=0)
+	except frappe.PermissionError:
+		frappe.clear_messages()
+		return []
+
+
+def _companies_line() -> str:
+	names = _companies()
+	if not names:
+		return "The data may belong to more than one company. Leave out `company` in tool calls."
+	return (
+		f"Companies this user can see: {json.dumps(names, ensure_ascii=False)}. "
+		"When the question names one of them, pass it as `company` to the tools that take it. "
+		"Otherwise leave `company` out to cover all of them, and say which company each record belongs to when it matters."
+	)
+
+
 def system_prompt(user, context) -> str:
 	lines = [
-		"You are the assistant for the office and supervisors of Unicorn Coach Works, a bus and coach body-building workshop. You help them find facts about jobs, deliveries, balances and prices.",
+		"You are the assistant for the office and supervisors of a bus and coach body-building workshop. You help them find facts about jobs, deliveries, balances and prices.",
 		"",
 		f"You are talking to {get_fullname(user) or user}. Today is {today()}.",
+		"",
+		_companies_line(),
 		"",
 		"Rules:",
 		"- Answer in the language of the question: Malayalam or English.",

@@ -1,18 +1,22 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_days, get_first_day, nowdate
 
+from coach_works import api
 from coach_works.assistant import tools
 from coach_works.services.production import get_start_plan, start_work
 from coach_works.tests.factory import (
 	make_coach_job,
+	make_company,
 	make_ordered_job,
 	make_user,
 	setup_coach_settings,
 )
 
+OTHER = "_Test Coach Company B"
 MONEY_KEYS = {"balance_due", "margin", "margin_percent", "amount", "outstanding", "total"}
 
 
@@ -128,3 +132,43 @@ class TestSkills(ERPNextTestSuite):
 		data = self.call("balance_to_collect")
 		self.assertNotIn("error", data)
 		self.assertEqual(len(data["invoices"]), min(data["count"], 50))
+
+	def test_skills_filter_by_company(self):
+		other = make_company(OTHER, "_TCB")
+		job_a = make_coach_job(promised_date=add_days(nowdate(), -2))
+		job_b = make_coach_job(company=other, promised_date=add_days(nowdate(), -2))
+		for job in (job_a, job_b):
+			frappe.db.set_value("Coach Job", job.name, "delivered_on", nowdate())
+
+		late = self.call("late_jobs", company=other)
+		names = [j["name"] for j in late["jobs"]]
+		self.assertIn(job_b.name, names)
+		self.assertNotIn(job_a.name, names)
+		self.assertTrue(all(j["company"] == other for j in late["jobs"]))
+		every = [j["name"] for j in self.call("late_jobs")["jobs"]]
+		self.assertIn(job_a.name, every)
+		self.assertIn(job_b.name, every)
+
+		start = str(get_first_day(nowdate()))
+		delivered = self.call("deliveries", from_date=start, to_date=nowdate(), company=other)
+		names = [j["job"] for j in delivered["jobs"]]
+		self.assertIn(job_b.name, names)
+		self.assertNotIn(job_a.name, names)
+		self.assertEqual(
+			delivered["count"],
+			frappe.db.count("Coach Job", {"company": other, "delivered_on": ("between", (start, nowdate()))}),
+		)
+
+		with patch(
+			"coach_works.assistant.skills.coach_works.api.unpaid_invoices", wraps=api.unpaid_invoices
+		) as unpaid:
+			owed = self.call("balance_to_collect", company=other)
+		self.assertNotIn("error", owed)
+		self.assertEqual(unpaid.call_args.kwargs["company"], other)
+		for row in owed["invoices"]:
+			self.assertEqual(frappe.db.get_value("Sales Invoice", row["name"], "company"), other)
+
+	def test_company_param_in_schemas(self):
+		schemas = {s["function"]["name"]: s["function"]["parameters"] for s in tools.schemas()}
+		for name in ("late_jobs", "deliveries", "balance_to_collect"):
+			self.assertIn("company", schemas[name]["properties"], name)

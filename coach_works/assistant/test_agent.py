@@ -6,7 +6,8 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import today
 
 from coach_works.assistant import agent
-from coach_works.tests.factory import setup_coach_settings
+from coach_works.assistant.prompt import system_prompt
+from coach_works.tests.factory import make_company, setup_coach_settings
 
 
 def reply(content=None, calls=None):
@@ -153,3 +154,11 @@ class TestAgent(ERPNextTestSuite):
 		self.assertEqual(result["content"], "Done.")
 		tool_message = chat.call_args_list[1].args[0][-1]
 		self.assertTrue(tool_message["tool_call_id"])
+
+	def test_prompt_names_the_users_companies(self):
+		other = make_company("_Test Coach Company B", "_TCB")
+		prompt = system_prompt("Administrator", None)
+		self.assertNotIn("Unicorn", prompt)
+		self.assertIn(json.dumps(other), prompt)
+		self.assertIn(json.dumps("_Test Company"), prompt)
+		self.assertIn("`company`", prompt)

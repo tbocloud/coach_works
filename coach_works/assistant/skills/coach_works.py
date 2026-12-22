@@ -117,28 +117,35 @@ def _open_jobs_at(workstations: set) -> dict:
 	return out
 
 
-def late_jobs() -> dict:
+def late_jobs(company: str | None = None) -> dict:
 	if not _can_read("Coach Job"):
 		return NOT_PERMITTED
+	company = company or None
 	open_jobs = frappe.get_list(
 		"Coach Job",
-		filters={"status": "Open"},
-		fields=["name", "title", "customer", "customer_vehicle", "stage", "promised_date"],
+		filters=api.with_company({"status": "Open"}, company),
+		fields=["name", "title", "customer", "customer_vehicle", "stage", "promised_date", "company"],
 		limit_page_length=0,
 	)
 	for job in open_jobs:
 		job.vehicle = job.customer_vehicle
+	companies = {job.name: job.company for job in open_jobs}
 	late = api.late_jobs(open_jobs=open_jobs, today=getdate(nowdate()))
-	return {"count": len(late), "jobs": late[:MAX_ROWS]}
+	for row in late:
+		row["company"] = companies.get(row["name"])
+	return {"company": company, "count": len(late), "jobs": late[:MAX_ROWS]}
 
 
-def deliveries(from_date: str, to_date: str) -> dict:
+def deliveries(from_date: str, to_date: str, company: str | None = None) -> dict:
 	if not _can_read("Coach Job"):
 		return NOT_PERMITTED
+	company = company or None
 	jobs = frappe.get_list(
 		"Coach Job",
-		filters={"delivered_on": ("between", (getdate(from_date), getdate(to_date)))},
-		fields=["name", "title", "customer_vehicle", "delivered_on"],
+		filters=api.with_company(
+			{"delivered_on": ("between", (getdate(from_date), getdate(to_date)))}, company
+		),
+		fields=["name", "title", "customer_vehicle", "delivered_on", "company"],
 		order_by="delivered_on asc",
 		limit_page_length=0,
 	)
@@ -150,11 +157,18 @@ def deliveries(from_date: str, to_date: str) -> dict:
 			"title": job.title,
 			"vehicle": job.customer_vehicle,
 			"delivered_on": str(job.delivered_on),
+			"company": job.company,
 		}
 		if margins is not None:
 			row["margin_percent"] = margins.get(job.name)
 		rows.append(row)
-	return {"from_date": str(from_date), "to_date": str(to_date), "count": len(jobs), "jobs": rows}
+	return {
+		"from_date": str(from_date),
+		"to_date": str(to_date),
+		"company": company,
+		"count": len(jobs),
+		"jobs": rows,
+	}
 
 
 def _margin_percent(jobs: list) -> dict | None:
@@ -181,13 +195,15 @@ def _margin_percent(jobs: list) -> dict | None:
 	return out
 
 
-def balance_to_collect() -> dict:
+def balance_to_collect(company: str | None = None) -> dict:
 	if money_hidden():
 		return {"error": "Not available for your role"}
 	if not _can_read("Sales Invoice"):
 		return NOT_PERMITTED
-	rows = api.unpaid_invoices(today=getdate(nowdate()))
+	company = company or None
+	rows = api.unpaid_invoices(today=getdate(nowdate()), company=company)
 	return {
+		"company": company,
 		"count": len(rows),
 		"total": flt(sum(r["outstanding"] for r in rows), 2),
 		"invoices": rows[:MAX_ROWS],
@@ -233,6 +249,10 @@ def template_price(template: str) -> dict:
 
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
+_COMPANY = {
+	"type": "string",
+	"description": "Only this company. Leave out for all the companies the user can see.",
+}
 
 register(
 	Tool(
@@ -246,8 +266,8 @@ register(
 register(
 	Tool(
 		"late_jobs",
-		"Open jobs past their promised date, with a count and days late.",
-		{"type": "object", "properties": {}},
+		"Open jobs past their promised date, with a count, days late and company.",
+		{"type": "object", "properties": {"company": _COMPANY}},
 		late_jobs,
 	)
 )
@@ -257,7 +277,7 @@ register(
 		"Jobs delivered between two dates: a count and a list. Margin percent only for a Coach Manager.",
 		{
 			"type": "object",
-			"properties": {"from_date": _DATE, "to_date": _DATE},
+			"properties": {"from_date": _DATE, "to_date": _DATE, "company": _COMPANY},
 			"required": ["from_date", "to_date"],
 		},
 		deliveries,
@@ -267,7 +287,7 @@ register(
 	Tool(
 		"balance_to_collect",
 		"Money still owed on submitted job invoices: count, total and the list. Not for supervisors.",
-		{"type": "object", "properties": {}},
+		{"type": "object", "properties": {"company": _COMPANY}},
 		balance_to_collect,
 	)
 )
