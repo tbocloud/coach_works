@@ -94,6 +94,19 @@ class TestAgent(ERPNextTestSuite):
 		)
 		self.assertFalse(result["guarded"])
 
+	def test_numbers_in_earlier_answers_are_known(self):
+		history = [
+			{"role": "user", "content": "How many jobs are late?"},
+			{"role": "assistant", "content": "4321 jobs are late."},
+		]
+		result, chat = self.run_agent(
+			[reply("As I said, 4321 jobs are late.")], question="How many was that?", history=history
+		)
+		self.assertFalse(result["guarded"])
+		self.assertEqual(result["content"], "As I said, 4321 jobs are late.")
+		self.assertNotIn("—", result["content"])
+		self.assertEqual(chat.call_count, 1)
+
 	def test_empty_final_answer_falls_back(self):
 		responses = [reply(calls=[("late_jobs", {})]) for _ in range(7)]
 		result, _chat = self.run_agent(responses)

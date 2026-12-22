@@ -142,7 +142,8 @@ def answer(question: str, history: list[dict], context: dict | None) -> dict:
 	content = (result["message"].get("content") or "").strip()
 	known = guard.known_numbers(
 		question,
-		*[m["content"] for m in history if m["role"] == "user"],
+		# earlier answers already passed the guard, so their numbers count as known
+		*[m["content"] for m in history],
 		*results,
 		json.dumps(context, ensure_ascii=False) if context else None,
 		today(),
