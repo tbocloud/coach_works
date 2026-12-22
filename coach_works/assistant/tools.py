@@ -5,6 +5,7 @@ frappe.has_permission. Nothing here writes, and nothing uses ignore_permissions.
 """
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -14,6 +15,9 @@ MAX_RESULT_CHARS = 12000
 MAX_LIMIT = 100
 MAX_CHILD_ROWS = 50
 NUMERIC_TYPES = ("Currency", "Float", "Int", "Percent", "Long Int")
+MONEY_ROLES = {"Coach Manager", "Coach Office", "System Manager", "Accounts User", "Accounts Manager"}
+MONEY_NUMBER_TYPES = ("Float", "Percent")
+MONEY_NAME_RE = re.compile("rate|cost|price|margin|amount|valuation")
 SKIP_TYPES = ("Section Break", "Column Break", "Tab Break", "HTML", "Button", "Image", "Fold", "Heading")
 
 
@@ -32,15 +36,22 @@ def register(tool: Tool):
 	TOOLS[tool.name] = tool
 
 
-def coach_roles(user=None) -> set:
-	return {r for r in frappe.get_roles(user or frappe.session.user) if r.startswith("Coach ")}
-
-
 def money_hidden(user=None) -> bool:
+	"""A Coach Supervisor without any role that may see money (Coach Worker does not count)."""
 	user = user or frappe.session.user
 	if user == "Administrator":
 		return False
-	return coach_roles(user) == {"Coach Supervisor"} and "System Manager" not in frappe.get_roles(user)
+	roles = set(frappe.get_roles(user))
+	return "Coach Supervisor" in roles and not roles & MONEY_ROLES
+
+
+def is_money(df) -> bool:
+	"""A Currency field, or a Float or Percent field named like a rate, cost, price or margin."""
+	if not df:
+		return False
+	if df.fieldtype == "Currency":
+		return True
+	return df.fieldtype in MONEY_NUMBER_TYPES and bool(MONEY_NAME_RE.search(df.fieldname or ""))
 
 
 def _readable_fields(doctype: str, parenttype: str | None = None) -> dict:
@@ -52,7 +63,7 @@ def _readable_fields(doctype: str, parenttype: str | None = None) -> dict:
 	for df in meta.fields:
 		if df.fieldtype in SKIP_TYPES or df.permlevel not in levels:
 			continue
-		if hide_money and df.fieldtype == "Currency":
+		if hide_money and is_money(df):
 			continue
 		out[df.fieldname] = df
 	for name, ftype in (
@@ -196,8 +207,7 @@ def _count_by(doctype, group_by, filters=None, sum_field=None):
 
 def _count_by_checked(doctype, group_by, filters=None, sum_field=None):
 	if sum_field and money_hidden():
-		df = frappe.get_meta(doctype).get_field(sum_field)
-		if df and df.fieldtype == "Currency":
+		if is_money(frappe.get_meta(doctype).get_field(sum_field)):
 			raise ValueError("Not available for your role")
 	return _count_by(doctype, group_by, filters, sum_field)
 

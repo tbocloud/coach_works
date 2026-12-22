@@ -39,6 +39,31 @@ class TestTools(ERPNextTestSuite):
 		self.assertFalse(tools.money_hidden(make_user("ai.office@example.com", ["Coach Office"])))
 		self.assertFalse(tools.money_hidden("Administrator"))
 
+	def test_money_hidden_ignores_coach_worker(self):
+		both = make_user("ai.supworker@example.com", ["Coach Supervisor", "Coach Worker"])
+		self.assertTrue(tools.money_hidden(both))
+		for role in ("Coach Manager", "Coach Office", "System Manager", "Accounts User", "Accounts Manager"):
+			user = make_user("ai.supmoney@example.com", ["Coach Supervisor", role])
+			self.assertFalse(tools.money_hidden(user), role)
+
+	def test_supervisor_gets_no_money_named_numbers(self):
+		self.as_user(
+			make_user("ai.supstock@example.com", ["Coach Supervisor", "Stock User", "Projects User"])
+		)
+		item = {f["fieldname"] for f in self.call("describe_doctype", doctype="Item")["fields"]}
+		self.assertIn("item_name", item)
+		self.assertNotIn("last_purchase_rate", item)
+		project = {f["fieldname"] for f in self.call("describe_doctype", doctype="Project")["fields"]}
+		self.assertIn("project_name", project)
+		self.assertNotIn("per_gross_margin", project)
+		out = self.call("count_by", doctype="Item", group_by="item_group", sum_field="last_purchase_rate")
+		self.assertIn("error", out)
+
+	def test_stock_user_sees_money_named_numbers(self):
+		self.as_user(make_user("ai.stock@example.com", ["Stock User"]))
+		item = {f["fieldname"] for f in self.call("describe_doctype", doctype="Item")["fields"]}
+		self.assertIn("last_purchase_rate", item)
+
 	def test_describe_hides_currency_from_supervisor(self):
 		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
 		fields = {f["fieldname"] for f in self.call("describe_doctype", doctype="Coach Job")["fields"]}
