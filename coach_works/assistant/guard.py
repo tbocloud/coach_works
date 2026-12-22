@@ -98,9 +98,9 @@ def unknown_numbers(answer, known):
 
 
 def strip_unknown(answer, unknown):
-	"""Replace each unknown number token with a dash, keeping surrounding text.
+	"""Replace each unknown number or date token with a dash, keeping surrounding text.
 
-	Works by position from the same scan unknown_numbers uses, so dates, list markers and
+	Works by position from the same scan unknown_numbers uses, so known dates, list markers and
 	longer numbers that merely contain the token are left alone.
 	"""
 	answer = answer or ""
@@ -108,6 +108,6 @@ def strip_unknown(answer, unknown):
 		return answer
 	wanted = set(unknown)
 	for start, end, token, _key, kind in reversed(_scan(answer, skip_list_markers=True)):
-		if kind == "number" and token in wanted:
+		if kind in ("number", "date") and token in wanted:
 			answer = answer[:start] + BLANK + answer[end:]
 	return answer

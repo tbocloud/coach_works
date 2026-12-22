@@ -70,3 +70,9 @@ class TestGuard(ERPNextTestSuite):
 
 	def test_strip_leaves_list_markers_alone(self):
 		self.assertEqual(strip_unknown("7 jobs\n7. Foo", ["7"]), "— jobs\n7. Foo")
+
+	def test_strip_unknown_date(self):
+		answer = "Due 26-01-2027, promised 2027-01-25"
+		unknown = self.unknown(answer, '"2027-01-25"')
+		self.assertEqual(unknown, ["26-01-2027"])
+		self.assertEqual(strip_unknown(answer, unknown), "Due —, promised 2027-01-25")
