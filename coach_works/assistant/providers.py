@@ -30,6 +30,11 @@ BILLING_WORDS = ("balance", "quota", "billing", "credit", "payment", "insufficie
 MODEL_MISSING_WORDS = ("model_not_found", "model not found", "does not exist", "unknown model")
 SECRET_PATTERN = re.compile(r"\b(sk|pk|key)-[\w*\-]{4,}", re.IGNORECASE)
 MAX_ERROR_CHARS = 300
+BAD_URL_ERRORS = (
+	requests.exceptions.MissingSchema,
+	requests.exceptions.InvalidSchema,
+	requests.exceptions.InvalidURL,
+)
 
 
 @dataclass
@@ -190,6 +195,9 @@ def call(
 		)
 	except requests.Timeout:
 		raise ProviderError(provider, "timeout", "Timeout") from None
+	except BAD_URL_ERRORS as e:
+		# the base URL in the settings is wrong: only the class name, the text holds the URL
+		raise ProviderError(provider, "config", type(e).__name__) from None
 	except requests.RequestException as e:
 		# only the class name: the text can hold the request
 		raise ProviderError(provider, "server", type(e).__name__) from None
@@ -332,4 +340,6 @@ def test(provider_name: str) -> dict:
 		log_usage(provider, 0, 0, started, error=e.summary)
 		return {"ok": False, "kind": e.kind, "message": reason_text(e.kind)}
 	log_usage(provider, result["input_tokens"], result["output_tokens"], started)
+	# a working provider must not stay paused for the users
+	record_success(provider)
 	return {"ok": True}

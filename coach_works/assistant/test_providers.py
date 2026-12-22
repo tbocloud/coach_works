@@ -118,7 +118,6 @@ class TestProviders(ERPNextTestSuite):
 		for error in (
 			requests.ConnectionError("x"),
 			requests.exceptions.SSLError("x"),
-			requests.exceptions.MissingSchema("x"),
 		):
 			with patch.object(providers.requests, "post", side_effect=[error, reply(200, ok_body())]):
 				result = providers.chat([{"role": "user", "content": "x"}], None)
@@ -129,6 +128,25 @@ class TestProviders(ERPNextTestSuite):
 			with self.assertRaises(providers.ProviderError) as ctx:
 				providers.chat([{"role": "user", "content": "x"}], None)
 		self.assertEqual(ctx.exception.kind, "timeout")
+
+	def test_bad_url_is_labelled_config(self):
+		for error in (
+			requests.exceptions.MissingSchema("x"),
+			requests.exceptions.InvalidSchema("x"),
+			requests.exceptions.InvalidURL("x"),
+		):
+			self.clear_circuits()
+			with patch.object(providers.requests, "post", side_effect=[error, reply(200, ok_body())]):
+				result = providers.chat([{"role": "user", "content": "x"}], None)
+			self.assertEqual(result["provider"], "backup")
+			self.assertEqual(self.logs()[-2].error.split(" (")[0], "the model or base URL wasn't found")
+			frappe.db.delete("AI Usage Log")
+
+	def test_working_connection_clears_the_pause(self):
+		frappe.cache.set_value(providers.CIRCUIT_KEY.format("main"), "auth", expires_in_sec=600)
+		with patch.object(providers.requests, "post", return_value=reply(200, ok_body())):
+			self.assertEqual(providers.test("main"), {"ok": True})
+		self.assertFalse(frappe.cache.get_value(providers.CIRCUIT_KEY.format("main"), expires=True))
 
 	def test_saving_settings_clears_the_pause(self):
 		with patch.object(
