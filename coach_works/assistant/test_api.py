@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
-from frappe.utils import add_days, now_datetime
+from frappe.utils import add_days, add_to_date, now_datetime
 
 from coach_works.assistant import api, providers
 from coach_works.tests.factory import make_user
@@ -100,6 +100,33 @@ class TestAssistantApi(ERPNextTestSuite):
 		doc.append("messages", {"role": "assistant", "content": "done"})
 		doc.save(ignore_permissions=True)
 		self.assertFalse(api.conversation(convo.name)["pending"])
+
+	def back_date(self, name, **delta):
+		"""Move a conversation and its rows into the past, as if made earlier."""
+		when = add_to_date(now_datetime(), **delta)
+		frappe.db.set_value("AI Conversation", name, "creation", when, update_modified=False)
+		frappe.db.set_value("AI Message", {"parent": name, "parenttype": "AI Conversation"}, "creation", when)
+
+	def test_follow_up_in_old_conversation_counts_today(self):
+		name = self.ask_as(self.office)["conversation"]
+		self.back_date(name, days=-1)
+		frappe.db.set_single_value("Coach Works AI Settings", "daily_limit", 1)
+		frappe.clear_cache(doctype="Coach Works AI Settings")
+		self.ask_as(self.office, "A follow-up", conversation=name)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.ask_as(self.office, "One more", conversation=name)
+		self.assertIn("Today's question limit is reached.", str(caught.exception))
+
+	def test_follow_up_in_older_conversation_is_pending(self):
+		name = self.ask_as(self.office)["conversation"]
+		self.back_date(name, minutes=-10)
+		frappe.set_user(self.office)
+		with patch("coach_works.assistant.api.frappe.enqueue") as enqueue:
+			api.ask("A follow-up", conversation=name)
+		enqueue.assert_called_once()
+		self.assertTrue(api.conversation(name)["pending"])
+		with self.assertRaises(frappe.ValidationError):
+			api.ask("Another", conversation=name)
 
 	def test_run_answers_the_given_row(self):
 		first = self.ask_as(self.office)["conversation"]

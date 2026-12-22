@@ -5,7 +5,7 @@ import json
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
-from frappe.utils import add_days, add_to_date, cint, now_datetime, today
+from frappe.utils import add_days, add_to_date, cint, get_datetime, now_datetime, today
 
 from coach_works.assistant import agent, providers
 from coach_works.assistant.providers import NotConfigured, ProviderError
@@ -57,7 +57,8 @@ def _awaiting_answer(doc) -> bool:
 	rows = doc.get("messages") or []
 	if not rows or rows[-1].role != "user":
 		return False
-	return rows[-1].creation > add_to_date(now_datetime(), seconds=-PENDING_SECONDS)
+	asked = rows[-1].creation
+	return bool(asked) and get_datetime(asked) > add_to_date(now_datetime(), seconds=-PENDING_SECONDS)
 
 
 def _can_read(doctype: str, name: str) -> bool:
@@ -122,7 +123,8 @@ def ask(
 		doc.context_doctype = context_doctype
 		doc.context_name = context_name
 	doc.last_used = now_datetime()
-	doc.append("messages", {"role": "user", "content": message})
+	# a child row takes its parent's creation unless given one: the limit and the wait need the real time
+	doc.append("messages", {"role": "user", "content": message, "creation": now_datetime()})
 	doc.save(ignore_permissions=True)
 	question_row = doc.messages[-1].name
 	# the job must see the saved message
@@ -190,6 +192,7 @@ def run(conversation: str, user: str, message_row: str | None = None):
 
 		# reload so a save made while the model was thinking is not overwritten
 		doc = frappe.get_doc("AI Conversation", conversation)
+		row["creation"] = now_datetime()
 		doc.append("messages", row)
 		doc.last_used = now_datetime()
 		doc.save(ignore_permissions=True)
