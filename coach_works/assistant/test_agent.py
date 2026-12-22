@@ -1,3 +1,4 @@
+import itertools
 import json
 from unittest.mock import patch
 
@@ -5,7 +6,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import today
 
-from coach_works.assistant import agent
+from coach_works.assistant import agent, messages
 from coach_works.assistant.prompt import system_prompt
 from coach_works.tests.factory import make_company, setup_coach_settings
 
@@ -61,6 +62,30 @@ class TestAgent(ERPNextTestSuite):
 		self.assertIsNone(chat.call_args_list[-1].args[1])
 		self.assertTrue(all(c.args[1] for c in chat.call_args_list[:-1]))
 
+	def test_tool_calls_capped_per_round(self):
+		calls = [("late_jobs", {}) for _ in range(6)]
+		result, chat = self.run_agent([reply(calls=calls), reply("Done.")])
+		self.assertEqual(self.run_mock.call_count, agent.MAX_TOOL_CALLS)
+		self.assertEqual(len(result["tools_used"]), agent.MAX_TOOL_CALLS)
+		tool_messages = [m for m in chat.call_args_list[1].args[0] if m["role"] == "tool"]
+		self.assertEqual(len(tool_messages), 6)
+		for message in tool_messages[agent.MAX_TOOL_CALLS :]:
+			self.assertEqual(json.loads(message["content"])["error"], agent.TOO_MANY_CALLS)
+
+	def test_stops_before_the_job_timeout(self):
+		clock = itertools.chain([0], itertools.repeat(agent.TIME_BUDGET_SECONDS + 1))
+		with patch("coach_works.assistant.agent.monotonic", side_effect=lambda: next(clock)):
+			result, chat = self.run_agent([reply(calls=[("late_jobs", {})]), reply("Done.")])
+		self.assertEqual(chat.call_count, 1)
+		self.assertEqual(result["content"], messages.english("not_answering"))
+		self.assertEqual(result["tools_used"], ["late_jobs"])
+
+	def test_in_time_answers_normally(self):
+		with patch("coach_works.assistant.agent.monotonic", return_value=0):
+			result, chat = self.run_agent([reply(calls=[("late_jobs", {})]), reply("2 jobs are late.")])
+		self.assertEqual(chat.call_count, 2)
+		self.assertEqual(result["content"], "2 jobs are late.")
+
 	def test_guard_retry_then_strip(self):
 		responses = [
 			reply(calls=[("late_jobs", {})]),
@@ -73,6 +98,13 @@ class TestAgent(ERPNextTestSuite):
 		self.assertNotIn("4321", result["content"])
 		self.assertTrue(result["content"].endswith(agent.GUARD_NOTE))
 		self.assertIsNone(chat.call_args_list[-1].args[1])
+
+	def test_guard_note_in_malayalam(self):
+		responses = [reply("4321 ജോലികൾ വൈകി."), reply("4321 ജോലികൾ വൈകി.")]
+		result, _chat = self.run_agent(responses, question="എത്ര ജോലികൾ വൈകി?")
+		self.assertTrue(result["guarded"])
+		self.assertTrue(result["content"].endswith(messages.TEXTS["guard_note"][1]))
+		self.assertNotIn(agent.GUARD_NOTE, result["content"])
 
 	def test_guard_retry_succeeds(self):
 		responses = [
