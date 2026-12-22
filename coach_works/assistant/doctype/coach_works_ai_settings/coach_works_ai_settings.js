@@ -2,6 +2,11 @@ frappe.ui.form.on("Coach Works AI Settings", {
 	refresh(frm) {
 		if (frm.is_new()) return;
 		frm.add_custom_button(__("Test connection"), () => {
+			// the test reads the saved settings, not the form
+			if (frm.is_dirty()) {
+				frappe.msgprint(__("Save the settings first."));
+				return;
+			}
 			const names = (frm.doc.providers || [])
 				.map((row) => row.provider_name)
 				.filter(Boolean);
