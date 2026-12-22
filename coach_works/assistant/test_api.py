@@ -54,6 +54,8 @@ class TestAssistantApi(ERPNextTestSuite):
 		self.assertFalse(status["is_manager"])
 		self.assertFalse(status["configured"])
 		frappe.set_user(make_user("ai.mgr@example.com", ["Coach Manager"]))
+		self.assertFalse(api.status()["is_manager"])
+		frappe.set_user(make_user("ai.sysmgr@example.com", ["System Manager"]))
 		self.assertTrue(api.status()["is_manager"])
 
 	def test_daily_limit(self):

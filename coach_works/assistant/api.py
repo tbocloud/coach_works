@@ -13,7 +13,8 @@ from coach_works.assistant.providers import NotConfigured, ProviderError
 SETTINGS = "Coach Works AI Settings"
 EVENT = "coach_works_assistant"
 DEFAULT_ROLES = ("Coach Manager", "Coach Office", "Coach Supervisor", "System Manager")
-MANAGER_ROLES = ("System Manager", "Coach Manager")
+# only they may open Coach Works AI Settings, so only they get the link to it
+MANAGER_ROLES = ("System Manager",)
 MAX_MESSAGE = 2000
 HISTORY_LIMIT = 10
 PENDING_SECONDS = 300
