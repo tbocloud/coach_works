@@ -11,9 +11,17 @@ from frappe.utils import get_datetime, now_datetime
 from PIL import Image
 from werkzeug.test import EnvironBuilder
 
+from coach_works.events import _work_done_options
+from coach_works.install import WORKSTATION_CAPACITY, sync_workstation_capacity
 from coach_works.services.production import get_start_plan, start_work
 from coach_works.setup.roles import sync_permissions, sync_roles
-from coach_works.tests.factory import make_ordered_job, make_user, make_worker, setup_coach_settings
+from coach_works.tests.factory import (
+	make_ordered_job,
+	make_user,
+	make_worker,
+	make_workstation,
+	setup_coach_settings,
+)
 from coach_works.worker_app import api
 
 STORE = "Stores - _TC"
@@ -45,11 +53,11 @@ def all_keys(value) -> list[str]:
 	return []
 
 
-def first_card(job) -> str:
+def job_cards(job) -> list[str]:
 	work_order = start_work(job.name, get_start_plan(job.name), STORE)
 	return frappe.get_all(
 		"Job Card", filters={"work_order": work_order}, pluck="name", order_by="sequence_id asc"
-	)[0]
+	)
 
 
 class TestWorkerApi(ERPNextTestSuite):
@@ -60,9 +68,12 @@ class TestWorkerApi(ERPNextTestSuite):
 		self.addCleanup(frappe.set_user, "Administrator")
 		# two jobs' first operations: both at one place, and neither waits for an earlier operation
 		self.job, _estimate, _so = make_ordered_job()
-		self.card_a = first_card(self.job)
+		cards = job_cards(self.job)
+		# Fabrication (WS-A), Electrical (WS-B), Paint (WS-A): Paint waits for Fabrication
+		self.card_a, self.later_card = cards[0], cards[2]
 		other_job, _estimate, _so = make_ordered_job()
-		self.card_b = first_card(other_job)
+		self.card_b = job_cards(other_job)[0]
+		sync_workstation_capacity()
 		self.place = frappe.db.get_value("Job Card", self.card_a, "workstation")
 		self.assertEqual(frappe.db.get_value("Job Card", self.card_b, "workstation"), self.place)
 		self.worker_user, self.worker = make_worker("Coach Test Api Worker", ["Coach Worker"])
@@ -74,7 +85,7 @@ class TestWorkerApi(ERPNextTestSuite):
 
 	def stop(self, card: str, minutes_ago: int = 0, client_id: str | None = None, **details) -> dict:
 		frappe.set_user(self.worker_user)
-		details.setdefault("work_done", "")
+		details.setdefault("work_done", self.option(card))
 		return api.stop(card, client_id or new_id(), **phone_times(minutes_ago), **details)
 
 	def my_rows(self, card: str) -> list:
@@ -110,6 +121,53 @@ class TestWorkerApi(ERPNextTestSuite):
 		self.assertIsNotNone(cards[0]["running_since"])
 		self.assertGreaterEqual(cards[0]["minutes_today"], 0)
 		self.assertNotIn(self.card_a, [card["job_card"] for card in cards])
+
+	def test_later_operation_is_listed_blocked_and_start_refused(self):
+		frappe.set_user(self.worker_user)
+		cards = {card["job_card"]: card for card in api.my_cards()["cards"]}
+		self.assertEqual(cards[self.later_card]["blocked_by"], "Fabrication")
+		self.assertIsNone(cards[self.card_a]["blocked_by"])
+		client_id = new_id()
+		result = self.start(self.later_card, client_id=client_id)
+		self.assertFalse(result["ok"])
+		self.assertTrue(result["refused"])
+		self.assertEqual(result["reason"], _("First finish {0}.").format("Fabrication"))
+		self.assertEqual(frappe.db.get_value("Worker App Action", client_id, "status"), "refused")
+		self.assertEqual(self.my_rows(self.later_card), [])
+
+	def test_start_on_the_running_card_does_nothing(self):
+		self.start(self.card_a, minutes_ago=30)
+		result = self.start(self.card_a, minutes_ago=10)
+		self.assertEqual(result, {"ok": True, "already_running": True, "stopped": None})
+		(row,) = self.my_rows(self.card_a)
+		self.assertIsNone(row.to_time)
+
+	def test_two_workers_overlap_at_one_place(self):
+		other_user, other = make_worker("Coach Test Api Worker Two", ["Coach Worker"])
+		frappe.db.set_value("Employee", other, "coach_workstation", self.place)
+		self.assertEqual(self.start(self.card_a, minutes_ago=60)["ok"], True)
+		frappe.set_user(other_user)
+		self.assertEqual(api.start(self.card_b, new_id(), **phone_times(50))["ok"], True)
+		self.assertEqual(self.stop(self.card_a, minutes_ago=20)["ok"], True)
+		frappe.set_user(other_user)
+		result = api.stop(self.card_b, new_id(), **phone_times(10), work_done=self.option(self.card_b))
+		self.assertEqual(result["ok"], True, result)
+		(row_b,) = [row for row in frappe.get_doc("Job Card", self.card_b).time_logs if row.employee == other]
+		self.assertIsNotNone(row_b.to_time)
+
+	def test_sync_workstation_capacity(self):
+		frappe.db.set_value("Workstation", self.place, "production_capacity", 1)
+		busy = make_workstation("_Test Coach WS-Api", "Work In Progress - _TC")
+		frappe.db.set_value("Workstation", busy, "production_capacity", 3)
+		sync_workstation_capacity()
+		self.assertEqual(
+			frappe.db.get_value("Workstation", self.place, "production_capacity"), WORKSTATION_CAPACITY
+		)
+		self.assertEqual(frappe.db.get_value("Workstation", busy, "production_capacity"), 3)
+
+	def option(self, card: str) -> str:
+		operation = frappe.db.get_value("Job Card", card, "operation")
+		return next(iter(_work_done_options(operation)), "")
 
 	def test_start_creates_running_log(self):
 		result = self.start(self.card_a)
@@ -186,6 +244,21 @@ class TestWorkerApi(ERPNextTestSuite):
 		self.assertFalse(result["ok"])
 		self.assertEqual(result["reason"], _("This job was already stopped."))
 		self.assertEqual(len(self.my_rows(self.card_a)), 1)
+
+	def test_stop_needs_work_done_when_there_are_options(self):
+		self.set_options(self.card_a, "Cutting\nWelding")
+		self.start(self.card_a, minutes_ago=60)
+		result = self.stop(self.card_a, minutes_ago=10, work_done=" ")
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("Choose what you did."))
+		(row,) = self.my_rows(self.card_a)
+		self.assertIsNone(row.to_time)
+
+	def test_stop_without_options_needs_no_work_done(self):
+		self.set_options(self.card_a, "")
+		self.start(self.card_a, minutes_ago=60)
+		result = self.stop(self.card_a, minutes_ago=10, work_done="")
+		self.assertTrue(result["ok"], result)
 
 	def test_stop_bad_work_done_refused(self):
 		self.set_options(self.card_a, "Cutting\nWelding")

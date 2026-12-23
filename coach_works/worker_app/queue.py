@@ -50,13 +50,19 @@ def corrected(at: str, phone_now: str) -> datetime:
 	return result
 
 
-def _check_client_id(client_id: str) -> str:
-	"""A UUID, or a UUID with a ':word' suffix (the photo of a stop uses '<stop id>:photo')."""
+PHOTO_SUFFIX = ":photo"
+
+
+def canonical_id(client_id: str) -> str:
+	"""The id in one written form: the UUID as `str(uuid.UUID(...))`, with ':photo' kept when given.
+
+	The same UUID written in capitals or without dashes is the same action, so it cannot run twice.
+	"""
 	try:
-		base, sep, suffix = client_id.partition(":")
-		if sep and not (suffix.isascii() and suffix.isalnum()):
-			raise ValueError
-		return uuid.UUID(base).hex + suffix
+		base, suffix = client_id, ""
+		if client_id.endswith(PHOTO_SUFFIX):
+			base, suffix = client_id[: -len(PHOTO_SUFFIX)], PHOTO_SUFFIX
+		return str(uuid.UUID(base)) + suffix
 	except (ValueError, AttributeError, TypeError):
 		frappe.throw(_("The action id is not valid."))
 
@@ -80,7 +86,8 @@ def once(client_id: str, action: str, job_card: str | None, fn: Callable[[], dic
 	"""Run fn once for this client_id; a replay returns the stored result and does nothing."""
 	from coach_works.worker_app.auth import employee_of
 
-	key = _check_client_id(client_id)
+	client_id = canonical_id(client_id)
+	key = client_id.replace("-", "").replace(":", "_")
 	# savepoint names are per id, so two calls in one transaction never share one
 	insert_point, run_point = f"cw_ins_{key}", f"cw_run_{key}"
 

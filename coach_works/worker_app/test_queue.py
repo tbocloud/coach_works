@@ -167,16 +167,27 @@ class TestOnce(ERPNextTestSuite):
 			with self.assertRaises(frappe.ValidationError):
 				queue.once(bad, "start", None, lambda: {})
 
-	def test_once_takes_a_suffixed_id(self):
+	def test_once_takes_a_photo_suffix_only(self):
 		frappe.set_user(self.user)
 		client_id = f"{new_id()}:photo"
 		calls = []
 		queue.once(client_id, "photo", None, lambda: calls.append(1) or {})
 		queue.once(client_id, "photo", None, lambda: calls.append(1) or {})
 		self.assertEqual(calls, [1])
-		for bad in (f"{new_id()}:", f"{new_id()}:a b", f"{new_id()}:ഫോട്ടോ"):
+		self.assertTrue(frappe.db.exists("Worker App Action", client_id))
+		for bad in (f"{new_id()}:", f"{new_id()}:other", f"{new_id()}:photo:photo"):
 			with self.assertRaises(frappe.ValidationError):
 				queue.once(bad, "photo", None, lambda: {})
+
+	def test_once_same_id_written_differently_runs_once(self):
+		frappe.set_user(self.user)
+		client_id = new_id()
+		calls = []
+		for written in (client_id, client_id.upper(), client_id.replace("-", ""), f"{{{client_id}}}"):
+			queue.once(written, "start", None, lambda: calls.append(1) or {})
+		self.assertEqual(calls, [1])
+		self.assertEqual(queue.canonical_id(client_id.upper()), client_id)
+		self.assertTrue(frappe.db.exists("Worker App Action", client_id))
 
 	def test_delete_old_actions(self):
 		frappe.set_user(self.user)
