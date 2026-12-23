@@ -15,6 +15,8 @@ const state = {
 	root: null,
 	data: null,
 	fromCache: false,
+	// the last list fetch got a server error (5xx or 429): the kept list is shown, as offline
+	serverDown: false,
 	loadError: null,
 	rows: [],
 	needLogin: false,
@@ -202,13 +204,18 @@ async function load() {
 		const data = await queue.call(listMethod());
 		state.data = data || {};
 		state.fromCache = false;
+		state.serverDown = false;
 		state.loadError = null;
 		queue.forgetSentBefore(startedAt);
 		store.cacheSet(listMethod(), { data: state.data, at: Date.now() }).catch(() => null);
 	} catch (error) {
 		if (error.kind === "auth") state.needLogin = true;
-		else if (error.kind === "network") state.fromCache = Boolean(state.data);
-		else state.loadError = error.message || t("load_failed");
+		else if (error.kind === "network" || error.kind === "server") {
+			// a server that is down or busy is shown like no network: the kept list stays
+			state.serverDown = error.kind === "server";
+			state.fromCache = Boolean(state.data);
+			if (!state.data && error.kind === "server") state.loadError = t("load_failed");
+		} else if (!state.data) state.loadError = error.message || t("load_failed");
 	}
 	render();
 }
@@ -268,7 +275,7 @@ function header(title) {
 
 function banner() {
 	const parts = [];
-	if (!queue.isOnline())
+	if (!queue.isOnline() || state.serverDown)
 		parts.push(h("div", { class: "cwp-banner cwp-banner-off" }, t("offline")));
 	const waiting = state.rows.filter((row) => row.status === "waiting").length;
 	if (waiting)
@@ -300,7 +307,7 @@ function banner() {
 
 function listNotes() {
 	return [
-		state.fromCache && !queue.isOnline()
+		state.fromCache && (!queue.isOnline() || state.serverDown)
 			? h("p", { class: "cwp-note" }, t("offline_list"))
 			: null,
 		state.loadError ? h("p", { class: "cwp-note cwp-note-bad" }, state.loadError) : null,
@@ -334,7 +341,9 @@ async function saveAction(method, args, extra) {
 	try {
 		result = await queue.enqueue(method, args, extra);
 	} catch (error) {
-		if (error.message === "auth") return t("login_again");
+		if (error.kind === "auth") return t("login_again");
+		if (error.kind === "refused") return error.reason || t("server_save_failed");
+		if (error.kind === "server") return t("server_save_failed");
 		return t("save_failed");
 	}
 	const answer = result.direct;
@@ -368,6 +377,8 @@ async function onStart(card, cards) {
 function openStopSheet(card) {
 	// the stop time is the moment Stop was pressed, not when the sheet is saved
 	const at = new Date().toISOString();
+	// every Save tap of this sheet is the same action (one client_id)
+	const attempt = {};
 	const options = card.work_done_options || [];
 	let chosen = null;
 	let photo = null;
@@ -454,7 +465,7 @@ function openStopSheet(card) {
 				work_done: chosen || "",
 				remark: remark.value.trim() || null,
 			},
-			{ label: cardLabel(card), photo }
+			{ label: cardLabel(card), photo, attempt }
 		);
 		if (problem) {
 			error.textContent = problem;
@@ -567,18 +578,44 @@ function workerScreen() {
 
 // ---------- supervisor ----------
 
+// "YYYY-MM-DD HH:MM:SS" of a moment on the site's clock (its time zone, not the phone's)
+export function siteClock(ms, boot = state.boot) {
+	if (boot.time_zone) {
+		try {
+			const parts = new Intl.DateTimeFormat("en-GB", {
+				timeZone: boot.time_zone,
+				year: "numeric",
+				month: "2-digit",
+				day: "2-digit",
+				hour: "2-digit",
+				minute: "2-digit",
+				second: "2-digit",
+				hourCycle: "h23",
+			}).formatToParts(new Date(ms));
+			const p = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+			return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+		} catch (e) {
+			// an unknown zone name: use the offset below
+		}
+	}
+	const shifted = new Date(ms + (Number(boot.utc_offset_minutes) || 0) * 60000);
+	return shifted.toISOString().slice(0, 19).replace("T", " ");
+}
+
+// A typed "HH:MM" as today's "YYYY-MM-DD HH:MM:00" on the site's clock
 function timeInputValue(text) {
 	const m = /^(\d{1,2}):(\d{2})$/.exec(text || "");
 	if (!m) return null;
-	const date = new Date();
-	date.setHours(+m[1], +m[2], 0, 0);
-	return date;
+	const today = siteClock(queue.serverNow()).slice(0, 10);
+	return `${today} ${m[1].padStart(2, "0")}:${m[2]}:00`;
 }
 
 function openLogSheet(card) {
 	const workers = (state.data && state.data.workers) || [];
 	const options = card.work_done_options || [];
 	let chosen = null;
+	// every Save tap of this sheet is the same action (one client_id)
+	const attempt = {};
 	const { body, close } = openSheet(`${t("log_work")} · ${cardLabel(card)}`);
 	const worker = h(
 		"select",
@@ -608,7 +645,8 @@ function openLogSheet(card) {
 			error.textContent = t("times_needed");
 			return;
 		}
-		if (end.getTime() > Date.now() + FUTURE_SLACK_MS) {
+		// both are "YYYY-MM-DD HH:MM:SS" on the site's clock, so they compare as text
+		if (end > siteClock(queue.serverNow() + FUTURE_SLACK_MS)) {
 			error.textContent = t("time_future");
 			return;
 		}
@@ -623,12 +661,12 @@ function openLogSheet(card) {
 			{
 				job_card: card.job_card,
 				employee: worker.value,
-				from_time: start.toISOString(),
-				to_time: end.toISOString(),
+				from_time: start,
+				to_time: end,
 				work_done: chosen || "",
 				remark: remark.value.trim() || null,
 			},
-			{ label: cardLabel(card) }
+			{ label: cardLabel(card), attempt }
 		);
 		save.disabled = false;
 		if (problem) {
@@ -857,12 +895,25 @@ function loginScreen() {
 			error.textContent = t("need_phone_pin");
 			return;
 		}
+		const phone10 = digits.slice(-10);
+		const unsentJobs = state.rows.filter(
+			(row) =>
+				(row.status === "waiting" || row.status === "refused") &&
+				row.method !== "attach_photo"
+		).length;
+		if (unsentJobs && (await ownerPhone()) !== phone10) {
+			// another person's unsent work is removed when the new person's page opens
+			const yes = await confirmSheet(t("unsent_switch", { n: unsentJobs }));
+			if (!yes) return;
+		}
 		submit.disabled = true;
 		submit.textContent = t("login_wait");
 		error.textContent = "";
 		try {
 			const answer = await queue.login(digits, pin.value);
 			if (answer && answer.ok) {
+				// whose phone number the work kept on this phone belongs to, from the next page on
+				await store.cacheSet("login_phone", phone10).catch(() => null);
 				// the new session's CSRF token comes with the page
 				window.location.reload();
 				return;
@@ -995,12 +1046,29 @@ function render() {
 	state.root.replaceChildren(...parts.flat(Infinity).filter(Boolean));
 }
 
+// The phone number of the person whose work is kept on this phone, when they logged in with a PIN
+async function ownerPhone() {
+	try {
+		return await store.cacheGet("owner_phone");
+	} catch (e) {
+		return null;
+	}
+}
+
 // The phone keeps one person's data: another person's queue and list are dropped
 async function claimStore(user) {
 	try {
 		const owner = await store.cacheGet("owner");
+		const loginPhone = await store.cacheGet("login_phone");
 		if (owner && owner !== user) await store.clearAll();
 		await store.cacheSet("owner", user);
+		if (loginPhone) {
+			await store.cacheSet("owner_phone", loginPhone);
+			await store.cacheSet("login_phone", null);
+		} else if (owner && owner !== user) {
+			// a desk login: no phone number to go by
+			await store.cacheSet("owner_phone", null);
+		}
 	} catch (e) {
 		// IndexedDB not available: the page still works online
 	}

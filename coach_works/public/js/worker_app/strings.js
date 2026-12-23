@@ -47,6 +47,8 @@ export const STRINGS = {
 		save_failed: "ഈ ഫോണിൽ സേവ് ചെയ്യാൻ പറ്റിയില്ല. വീണ്ടും നോക്കുക.",
 		server_gave_up: "സെർവറിൽ ഇത് സേവ് ആയില്ല. സൂപ്പർവൈസറോട് പറയുക.",
 		unsent_on_phone: "ഈ ഫോണിൽ അയക്കാത്ത ജോലി ഉണ്ട്. വേറെ ആൾ കയറിയാൽ അത് പോകും.",
+		unsent_switch: "മുമ്പത്തെ ആളുടെ അയക്കാത്ത {n} ജോലി ഈ ഫോണിൽ നിന്ന് പോകും. തുടരണോ?",
+		server_save_failed: "സെർവറിൽ ഇത് സേവ് ആയില്ല. വീണ്ടും നോക്കുക.",
 		photo_not_sent: "Stop സേവ് ആയി, പക്ഷേ Photo അയക്കാൻ പറ്റിയില്ല.",
 		no_network: "നെറ്റ് ഇല്ല.",
 		menu: "മെനു",
@@ -118,6 +120,8 @@ export const STRINGS = {
 		server_gave_up: "The server could not save this. Tell your supervisor.",
 		unsent_on_phone:
 			"There is unsent work on this phone. If another person logs in it will be lost.",
+		unsent_switch: "{n} unsent jobs from the last person will be removed. Continue?",
+		server_save_failed: "The server could not save this. Try again.",
 		photo_not_sent: "The Stop was saved, but the photo could not be sent.",
 		no_network: "No network.",
 		menu: "Menu",

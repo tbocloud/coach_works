@@ -204,12 +204,28 @@ function upload(stopClientId, blob) {
 	return post(METHODS.attach_photo, form, {});
 }
 
-export class SaveError extends Error {}
+// Nothing was saved. `kind` is "not kept" (offline and the phone could not keep it), or the
+// CallError kind of the direct send: "network", "server", "auth" or "refused" (with the
+// server's `reason`).
+export class SaveError extends Error {
+	constructor(kind, reason) {
+		super(kind);
+		this.kind = kind;
+		this.reason = reason || null;
+	}
+}
 
+// `extra.attempt` is an object the caller keeps for one sheet: every try from that sheet reuses
+// the first try's client_id and `at`, so a send that reached the server is not done twice.
 function makeRows(method, args, extra) {
+	const first = extra.attempt && extra.attempt.rows ? extra.attempt.rows[0] : null;
 	const row = {
 		method,
-		args: { client_id: newId(), at: new Date().toISOString(), ...args },
+		args: {
+			client_id: first ? first.args.client_id : newId(),
+			at: first && first.args.at ? first.args.at : new Date().toISOString(),
+			...args,
+		},
 		label: extra.label || "",
 		status: "waiting",
 		reason: null,
@@ -232,6 +248,7 @@ function makeRows(method, args, extra) {
 			created: Date.now(),
 		});
 	}
+	if (extra.attempt) extra.attempt.rows = rows;
 	return rows;
 }
 
@@ -268,7 +285,7 @@ export async function enqueue(method, args, extra = {}) {
 		try {
 			answer = await sendNow(rows);
 		} catch (callError) {
-			throw new SaveError(callError.kind || "not sent");
+			throw new SaveError(callError.kind || "not sent", callError.message);
 		}
 		config.onChange();
 		if (answer.ok) config.onSent();
