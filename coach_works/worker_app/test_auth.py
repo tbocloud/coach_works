@@ -96,6 +96,28 @@ class TestLogin(ERPNextTestSuite):
 	def test_phone_with_spaces_and_prefix_matches(self):
 		self.assertTrue(auth.login("+91 98470-12345", "4321")["ok"])
 
+	def test_phone_is_saved_as_digits(self):
+		doc = frappe.get_doc("Employee", self.employee)
+		doc.cell_number = "+91-98470-12345"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("Employee", self.employee, "cell_number"), "919847012345")
+		self.assertTrue(auth.login(self.DIGITS, "4321")["ok"])
+
+	def test_phone_saved_with_spaces_or_dashes_before_matches(self):
+		# numbers written before they were kept as digits
+		for stored in ("98470 123 45", "+91-98470-12345"):
+			frappe.db.set_value("Employee", self.employee, "cell_number", stored)
+			self.clear_counters(self.DIGITS)
+			self.assertTrue(auth.login(self.DIGITS, "4321")["ok"], stored)
+			frappe.set_user("Administrator")
+
+	def test_two_employees_with_one_phone_written_differently_are_refused(self):
+		self.make_staff("Coach Test Login Twin", ["Coach Worker"], "09847012345", "4321")
+		frappe.db.set_value("Employee", self.employee, "cell_number", "98470 123 45")
+		self.clear_counters(self.DIGITS)
+		with patch.object(frappe.db, "commit"):
+			self.assertIn("Wrong phone number or PIN.", self.fail("4321"))
+
 	def test_wrong_pin(self):
 		self.assertIn("Wrong phone number or PIN.", self.fail())
 

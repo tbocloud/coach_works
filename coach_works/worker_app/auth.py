@@ -92,7 +92,11 @@ def app_role(user: str) -> str | None:
 
 
 def _find_employee(phone10: str) -> dict | None:
-	"""The one Active Employee with this phone; None if none or if several match (logged)."""
+	"""The one Active Employee with this phone; None if none or if several match (logged).
+
+	Numbers saved before they were stored as digits may hold spaces or dashes ("98470 123 45"),
+	so only the last digit narrows the query and the last 10 digits are compared here.
+	"""
 	if len(phone10) < 10:
 		return None
 	rows = frappe.get_all(
@@ -100,7 +104,7 @@ def _find_employee(phone10: str) -> dict | None:
 		filters={
 			"status": "Active",
 			"user_id": ["is", "set"],
-			"cell_number": ["like", f"%{phone10[-4:]}"],
+			"cell_number": ["like", f"%{phone10[-1]}"],
 		},
 		fields=["name", "employee_name", "user_id", "cell_number", "app_pin_locked"],
 	)
@@ -171,6 +175,13 @@ def login(phone: str, pin: str) -> dict:
 	_delete(_day_key(phone10))
 	frappe.local.login_manager.login_as(user)
 	return {"ok": True, "role": role, "name": employee.employee_name}
+
+
+def keep_phone_digits(doc, method=None) -> None:
+	"""Employee validate: the mobile number is kept as digits only ("+91-98470-12345" -> "919847012345")."""
+	phone = doc.get("cell_number")
+	if phone:
+		doc.cell_number = re.sub(r"\D", "", phone)
 
 
 def reset_lock_on_new_pin(doc, method=None) -> None:

@@ -70,7 +70,10 @@ doc_events = {
 		"on_cancel": "coach_works.events.delivery_note_on_cancel",
 	},
 	"Employee": {
-		"validate": "coach_works.worker_app.auth.reset_lock_on_new_pin",
+		"validate": [
+			"coach_works.worker_app.auth.keep_phone_digits",
+			"coach_works.worker_app.auth.reset_lock_on_new_pin",
+		],
 	},
 	"Job Card": {
 		"before_insert": "coach_works.events.job_card_before_insert",
