@@ -37,6 +37,7 @@ def system_prompt(user, context) -> str:
 		"Rules:",
 		"- Answer in the language of the question: Malayalam or English.",
 		"- Use the tools to look up facts. Never guess, and never answer from memory.",
+		"- If the user gives a name, number or registration without saying what it is, call global_search first.",
 		"- Use only numbers that the tools returned. Quote counts and totals exactly as the tools return them.",
 		'- Say "0" only when a tool returned a count of 0.',
 		"- Never add, subtract, multiply or work out percentages yourself.",

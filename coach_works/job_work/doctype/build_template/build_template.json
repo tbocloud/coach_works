@@ -25,7 +25,8 @@
    "label": "Template Name",
    "reqd": 1,
    "unique": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "vehicle_type",
@@ -96,7 +97,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-19 12:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Build Template",
@@ -172,5 +173,6 @@
  "quick_entry": 0,
  "sort_field": "modified",
  "sort_order": "DESC",
- "search_fields": "vehicle_type,chassis_model"
+ "search_fields": "vehicle_type,chassis_model",
+ "show_in_global_search": 1
 }

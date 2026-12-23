@@ -56,7 +56,18 @@ def _links_from(tool: str, arguments, text: str) -> list:
 	if data is None or (isinstance(data, dict) and data.get("error")):
 		return []
 	links = []
-	if tool in DOCTYPE_TOOLS:
+	if tool == "global_search":
+		hits = data.get("results") if isinstance(data, dict) else None
+		for hit in hits or []:
+			if isinstance(hit, dict) and hit.get("doctype") and hit.get("name"):
+				links.append(
+					{
+						"doctype": str(hit["doctype"]),
+						"name": str(hit["name"]),
+						"label": _label(hit, hit["name"]),
+					}
+				)
+	elif tool in DOCTYPE_TOOLS:
 		doctype = arguments.get("doctype") if isinstance(arguments, dict) else None
 		if not doctype:
 			return []

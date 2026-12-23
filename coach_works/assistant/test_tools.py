@@ -4,7 +4,14 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.assistant import tools
-from coach_works.tests.factory import make_build_rows, make_coach_job, make_company, make_user
+from coach_works.tests.factory import (
+	make_build_rows,
+	make_coach_job,
+	make_company,
+	make_customer,
+	make_customer_vehicle,
+	make_user,
+)
 
 
 class TestTools(ERPNextTestSuite):
@@ -260,3 +267,47 @@ class TestTools(ERPNextTestSuite):
 
 	def test_describe_label(self):
 		self.assertEqual(self.call("describe_doctype", doctype="Coach Job")["label"], "Coach Job")
+
+
+class TestGlobalSearch(ERPNextTestSuite):
+	def as_user(self, user):
+		original = frappe.session.user
+		frappe.set_user(user)
+		self.addCleanup(frappe.set_user, original)
+
+	def call(self, **kwargs):
+		return json.loads(tools.run("global_search", kwargs))
+
+	def test_global_search_finds_vehicle_by_registration(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07AB1234")
+		rebuild_for_doctype("Customer Vehicle")
+		data = self.call(text="KL07AB1234")
+		self.assertIn("Customer Vehicle", [r["doctype"] for r in data["results"]])
+
+	def test_global_search_drops_unreadable_hits(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer("_Test Searchable Buyer")
+		rebuild_for_doctype("Customer")
+		self.as_user(make_user("ai.nocust@example.com", ["Coach Worker"]))
+		data = self.call(text="Searchable Buyer")
+		self.assertNotIn("Customer", [r["doctype"] for r in data["results"]])
+
+	def test_snippet_dropped_when_money_hidden(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07ZZ9999")
+		rebuild_for_doctype("Customer Vehicle")
+		self.as_user(make_user("ai.supsearch@example.com", ["Coach Supervisor"]))
+		data = self.call(text="KL07ZZ9999")
+		for row in data["results"]:
+			self.assertNotIn("snippet", row)
+		self.as_user(make_user("ai.officesearch@example.com", ["Coach Office"]))
+		rows = self.call(text="KL07ZZ9999")["results"]
+		self.assertTrue(rows)
+		self.assertIn("snippet", rows[0])
+
+	def test_global_search_short_text(self):
+		self.assertEqual(self.call(text=" a "), {"error": "Type at least 2 characters."})

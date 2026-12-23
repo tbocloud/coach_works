@@ -359,6 +359,86 @@ register(
 )
 
 
+# Adapted from frappe_mcp (MIT)
+MAX_RESULTS = 20
+SEARCH_SKIP = {"File", "DocType", "Report", "Page", "Web Page", "Comment", "Version", "Communication"}
+SEARCH_FIRST = ["Customer", "Customer Vehicle", "Coach Job", "Employee", "Item", "Supplier"]
+SNIPPET_CHARS = 160
+
+
+def _search_readable(doctype, name) -> bool:
+	if not doctype or not name or doctype in SEARCH_SKIP or doctype in BLOCKED_DOCTYPES:
+		return False
+	try:
+		return bool(frappe.has_permission(doctype, "read", doc=name))
+	except Exception:
+		return False
+
+
+def _hit_title(doctype, name):
+	try:
+		field = frappe.get_meta(doctype).title_field
+		if field and field != "name":
+			return frappe.db.get_value(doctype, name, field)
+	except Exception:
+		pass
+	return None
+
+
+def _global_search(text, doctype=None, limit=MAX_RESULTS):
+	from frappe.utils.global_search import search
+
+	query = (text or "").strip()
+	if len(query) < 2:
+		raise ValueError("Type at least 2 characters.")
+	if doctype and (doctype in SEARCH_SKIP or doctype in BLOCKED_DOCTYPES):
+		raise Refused("blocked", doctype)
+	try:
+		want = max(1, min(int(limit or MAX_RESULTS), MAX_RESULTS))
+	except (TypeError, ValueError):
+		want = MAX_RESULTS
+	hidden = money_hidden()
+	results = []
+	for hit in search(query, start=0, limit=want * 4, doctype=doctype or ""):
+		if len(results) >= want:
+			break
+		dt, name = hit.get("doctype"), hit.get("name")
+		if not _search_readable(dt, name):
+			continue
+		row = {"doctype": dt, "name": name, "title": _hit_title(dt, name) or name}
+		if not hidden:
+			content = " ".join(str(hit.get("content") or "").split())
+			row["snippet"] = content[:SNIPPET_CHARS] + ("…" if len(content) > SNIPPET_CHARS else "")
+		results.append(row)
+	rank = {dt: i for i, dt in enumerate(SEARCH_FIRST)}
+	results.sort(key=lambda r: rank.get(r["doctype"], len(SEARCH_FIRST)))
+	return {
+		"text": query,
+		"results": results,
+		"note": None if results else "Nothing found. Try one distinctive word.",
+	}
+
+
+register(
+	Tool(
+		"global_search",
+		"Find records by a name, number or words in them, across the workshop, like the search bar. "
+		"Use it when the user gives a name, number or registration without saying what it is. "
+		"Only records the user may read are returned.",
+		{
+			"type": "object",
+			"properties": {
+				"text": {"type": "string", "description": "A name, number or words, at least 2 characters"},
+				"doctype": {"type": "string", "description": "Only this DocType"},
+				"limit": {"type": "integer"},
+			},
+			"required": ["text"],
+		},
+		_global_search,
+	)
+)
+
+
 def _load_skills():
 	try:
 		import coach_works.assistant.skills  # registers skills

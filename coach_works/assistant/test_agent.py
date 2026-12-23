@@ -178,6 +178,24 @@ class TestAgent(ERPNextTestSuite):
 			)
 			self.assertEqual([l["name"] for l in result["links"]], ["CJ-1", "CJ-2"])
 
+	def test_global_search_hits_become_links(self):
+		hits = {
+			"text": "kl07",
+			"results": [
+				{"doctype": "Customer Vehicle", "name": "CV-1", "title": "KL07 bus"},
+				{"doctype": "Customer", "name": "Acme"},
+			],
+			"note": None,
+		}
+		result, _chat = self.run_agent(
+			[reply(calls=[("global_search", {"text": "kl07"})]), reply("Done.")],
+			tool_result=json.dumps(hits),
+		)
+		self.assertEqual(
+			[(l["doctype"], l["name"]) for l in result["links"]],
+			[("Customer Vehicle", "CV-1"), ("Customer", "Acme")],
+		)
+
 	def test_links_capped_and_deduplicated(self):
 		rows = [{"name": f"CJ-{i}"} for i in (1, 1, 2, 3, 3, 4, 5, 6, 7)]
 		result, _chat = self.run_agent(
