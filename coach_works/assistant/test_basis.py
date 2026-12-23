@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
@@ -64,3 +65,49 @@ class TestBasis(ERPNextTestSuite):
 		for dt in ("Customer", "Item", "Company", "Account"):
 			tools.run("find_records", {"doctype": dt})
 		self.assertEqual(len(tools.collect_basis()), 3)
+
+	def test_docstatus_wording_follows_operator(self):
+		def words(op, value):
+			return basis.answer_basis(
+				"Sales Invoice", [["Sales Invoice", "docstatus", op, value]], shown=0, total=0
+			)["filters"][0]
+
+		self.assertEqual(words("=", 1), "submitted only")
+		self.assertNotIn("submitted only", words("!=", 1))
+		self.assertTrue(words("in", [0, 1]))
+
+	def test_shown_matches_rows_kept_when_trimmed(self):
+		for _ in range(5):
+			make_coach_job()
+		tools.start_basis()
+		with patch.object(tools, "MAX_RESULT_CHARS", 400):
+			out = json.loads(tools.run("find_records", {"doctype": "Coach Job", "limit": 10}))
+		self.assertTrue(out["truncated"])
+		entry = tools.collect_basis()[0]
+		self.assertEqual(entry["shown"], len(out["rows"]))
+		self.assertGreater(entry["total"], entry["shown"])
+
+	def test_count_by_has_no_counts(self):
+		make_coach_job()
+		tools.start_basis()
+		tools.run("count_by", {"doctype": "Coach Job", "group_by": "status"})
+		entry = tools.collect_basis()[0]
+		self.assertIsNone(entry["shown"])
+		self.assertIsNone(entry["total"])
+
+	def test_money_hidden_basis_has_no_money(self):
+		make_coach_job()
+		user = make_user("ai.basissup@example.com", ["Coach Supervisor"])
+		original = frappe.session.user
+		frappe.set_user(user)
+		self.addCleanup(frappe.set_user, original)
+		tools.start_basis()
+		refused = json.loads(
+			tools.run("find_records", {"doctype": "Coach Job", "filters": {"balance_due": [">", 100]}})
+		)
+		self.assertIn("error", refused)
+		self.assertEqual(tools.collect_basis(), [])
+		tools.run("find_records", {"doctype": "Coach Job", "filters": {"status": "Open"}})
+		dump = json.dumps(tools.collect_basis())
+		for name in ("balance_due", "advance_received", "Balance Due"):
+			self.assertNotIn(name, dump)

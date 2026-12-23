@@ -32,8 +32,8 @@ def _words(row) -> str:
 		label = meta.get_label(field)
 	else:
 		label = field
-	if field == "docstatus":
-		return {0: "drafts only", 1: "submitted only", 2: "cancelled only"}.get(value, f"status {value}")
+	if field == "docstatus" and op == "=" and type(value) is int and value in (0, 1, 2):
+		return {0: "drafts only", 1: "submitted only", 2: "cancelled only"}[value]
 	if isinstance(value, list | tuple):
 		parts = [str(v) for v in value]
 		value = " and ".join(parts) if op == "between" else ", ".join(parts)
@@ -59,7 +59,7 @@ def list_url(doctype: str, rows) -> str | None:
 	return route + ("?" + urlencode(params) if params else "")
 
 
-def answer_basis(doctype: str, rows, *, shown: int, total: int | None) -> dict:
+def answer_basis(doctype: str, rows, *, shown: int | None, total: int | None) -> dict:
 	rows = rows or []
 	return {
 		"doctype": doctype,

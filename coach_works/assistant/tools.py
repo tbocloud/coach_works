@@ -230,11 +230,11 @@ def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 	rows = frappe.get_list(doctype, **kwargs)
 	total = len(rows)
 	if len(rows) == limit:
-		# the list was cut: count what this user can see, with the same filters
-		counted = frappe.get_list(
-			doctype, fields=[{"COUNT": "name", "as": "n"}], filters=rows_filter, limit_page_length=0
+		# the list was cut: count the parents this user can see, with the same filters
+		total = len(
+			frappe.get_list(doctype, filters=rows_filter, pluck="name", distinct=True, limit_page_length=0)
 		)
-		total = max(total, int(counted[0]["n"])) if counted else total
+		total = max(total, len(rows))
 	_add_basis(basis_mod.answer_basis(doctype, rows_filter, shown=len(rows), total=total))
 	if left_out:
 		return {"rows": rows, "left_out": left_out}
@@ -280,7 +280,8 @@ def _count_by(doctype, group_by, filters=None, sum_field=None):
 		limit_page_length=MAX_LIMIT,
 	)
 	_add_basis(
-		basis_mod.answer_basis(doctype, rows_filter, shown=len(rows), total=sum(r["count"] for r in rows))
+		# the groups list is complete, so there is no shown or total to report
+		basis_mod.answer_basis(doctype, rows_filter, shown=None, total=None)
 	)
 	return sorted(rows, key=lambda r: r["count"], reverse=True)
 
@@ -410,6 +411,20 @@ def _dump(result) -> str:
 	return dumps({"truncated": True})
 
 
+def _fit_basis(before: int, text: str):
+	"""If _dump trimmed the rows, the basis must count only the rows the model actually saw."""
+	entries = getattr(frappe.local, "assistant_basis", None) or []
+	if len(entries) != before + 1 or entries[-1].get("shown") is None:
+		return
+	try:
+		data = json.loads(text)
+	except ValueError:
+		return
+	if isinstance(data, dict) and data.get("truncated") and isinstance(data.get("rows"), list):
+		entries[-1]["shown"] = len(data["rows"])
+		entries[-1]["total"] = max(entries[-1]["total"] or 0, entries[-1]["shown"])
+
+
 def run(name: str, arguments) -> str:
 	try:
 		_load_skills()
@@ -420,7 +435,10 @@ def run(name: str, arguments) -> str:
 			arguments = json.loads(arguments or "{}")
 		if not isinstance(arguments, dict):
 			return json.dumps({"error": "Arguments must be a JSON object"})
-		return _dump(tool.run(**arguments))
+		before = len(getattr(frappe.local, "assistant_basis", None) or [])
+		text = _dump(tool.run(**arguments))
+		_fit_basis(before, text)
+		return text
 	except Refused as e:
 		frappe.clear_messages()
 		return json.dumps({"error": e.sentence()})
