@@ -375,14 +375,26 @@ def _search_readable(doctype, name) -> bool:
 		return False
 
 
-def _hit_title(doctype, name):
+def _hit_title(doctype, name, readable):
+	"""The record's title, read as the user and only when the title field is readable."""
 	try:
 		field = frappe.get_meta(doctype).title_field
-		if field and field != "name":
-			return frappe.db.get_value(doctype, name, field)
+		if field and field != "name" and field in readable:
+			rows = frappe.get_list(doctype, filters={"name": name}, fields=[field], limit=1)
+			if rows and rows[0].get(field):
+				return rows[0][field]
 	except Exception:
 		pass
 	return None
+
+
+def _snippet_allowed(doctype, readable) -> bool:
+	"""The index text holds every in_global_search field, so show it only if the user reads them all."""
+	try:
+		meta = frappe.get_meta(doctype)
+		return all(df.fieldname in readable for df in meta.fields if getattr(df, "in_global_search", 0))
+	except Exception:
+		return False
 
 
 def _global_search(text, doctype=None, limit=MAX_RESULTS):
@@ -398,20 +410,25 @@ def _global_search(text, doctype=None, limit=MAX_RESULTS):
 	except (TypeError, ValueError):
 		want = MAX_RESULTS
 	hidden = money_hidden()
-	results = []
-	for hit in search(query, start=0, limit=want * 4, doctype=doctype or ""):
-		if len(results) >= want:
-			break
-		dt, name = hit.get("doctype"), hit.get("name")
-		if not _search_readable(dt, name):
-			continue
-		row = {"doctype": dt, "name": name, "title": _hit_title(dt, name) or name}
-		if not hidden:
+	hits = [
+		h
+		for h in search(query, start=0, limit=want * 4, doctype=doctype or "")
+		if _search_readable(h.get("doctype"), h.get("name"))
+	]
+	rank = {dt: i for i, dt in enumerate(SEARCH_FIRST)}
+	# stable: search-rank order is kept inside each group
+	hits.sort(key=lambda h: rank.get(h["doctype"], len(SEARCH_FIRST)))
+	readable_cache, snippet_cache, results = {}, {}, []
+	for hit in hits[:want]:
+		dt, name = hit["doctype"], hit["name"]
+		if dt not in readable_cache:
+			readable_cache[dt] = _readable_fields(dt)
+			snippet_cache[dt] = not hidden and _snippet_allowed(dt, readable_cache[dt])
+		row = {"doctype": dt, "name": name, "title": _hit_title(dt, name, readable_cache[dt]) or name}
+		if snippet_cache[dt]:
 			content = " ".join(str(hit.get("content") or "").split())
 			row["snippet"] = content[:SNIPPET_CHARS] + ("…" if len(content) > SNIPPET_CHARS else "")
 		results.append(row)
-	rank = {dt: i for i, dt in enumerate(SEARCH_FIRST)}
-	results.sort(key=lambda r: rank.get(r["doctype"], len(SEARCH_FIRST)))
 	return {
 		"text": query,
 		"results": results,

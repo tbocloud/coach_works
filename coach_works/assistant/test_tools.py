@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
@@ -291,6 +292,9 @@ class TestGlobalSearch(ERPNextTestSuite):
 
 		make_customer("_Test Searchable Buyer")
 		rebuild_for_doctype("Customer")
+		self.as_user(make_user("ai.cancust@example.com", ["Coach Office"]))
+		seen = self.call(text="Searchable Buyer")
+		self.assertIn("Customer", [r["doctype"] for r in seen["results"]])
 		self.as_user(make_user("ai.nocust@example.com", ["Coach Worker"]))
 		data = self.call(text="Searchable Buyer")
 		self.assertNotIn("Customer", [r["doctype"] for r in data["results"]])
@@ -311,3 +315,59 @@ class TestGlobalSearch(ERPNextTestSuite):
 
 	def test_global_search_short_text(self):
 		self.assertEqual(self.call(text=" a "), {"error": "Type at least 2 characters."})
+
+	def test_global_search_refuses_skipped_and_blocked_doctypes(self):
+		for dt in ("File", "User"):
+			self.assertEqual(
+				self.call(text="anything", doctype=dt),
+				{"error": f"{dt} is not available to the assistant."},
+			)
+
+	def test_title_and_snippet_follow_field_access(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07TT5555")
+		rebuild_for_doctype("Customer Vehicle")
+		self.as_user(make_user("ai.titleoffice@example.com", ["Coach Office"]))
+		row = self.call(text="KL07TT5555")["results"][0]
+		self.assertIn("snippet", row)
+		self.assertTrue(row["title"])
+		with patch.object(tools, "_readable_fields", return_value={"name": frappe._dict(fieldname="name")}):
+			row = self.call(text="KL07TT5555")["results"][0]
+		self.assertNotIn("snippet", row)
+		self.assertEqual(row["title"], row["name"])
+
+	def test_masters_are_promoted_before_cut(self):
+		hits = [
+			{"doctype": "Item", "name": "I-1", "content": "x"},
+			{"doctype": "Customer", "name": "C-1", "content": "x"},
+		]
+		with (
+			patch("frappe.utils.global_search.search", return_value=hits),
+			patch.object(tools, "_search_readable", return_value=True),
+		):
+			rows = self.call(text="xx", limit=1)["results"]
+		self.assertEqual([r["name"] for r in rows], ["C-1"])
+
+
+class TestGlobalSearchIndex(ERPNextTestSuite):
+	def rows(self):
+		settings = frappe.get_single("Global Search Settings")
+		return [r.document_type for r in settings.allowed_in_global_search]
+
+	def test_sync_keeps_existing_rows_and_adds_once(self):
+		from coach_works import install
+
+		settings = frappe.get_single("Global Search Settings")
+		settings.allowed_in_global_search = [
+			r for r in settings.allowed_in_global_search if r.document_type not in install.SEARCH_DOCTYPES
+		]
+		if "Customer" not in self.rows():
+			settings.append("allowed_in_global_search", {"document_type": "Customer"})
+		settings.save()
+		install.rebuild_global_search()
+		install.rebuild_global_search()
+		rows = self.rows()
+		self.assertIn("Customer", rows)
+		for dt in install.SEARCH_DOCTYPES:
+			self.assertEqual(rows.count(dt), 1, dt)
