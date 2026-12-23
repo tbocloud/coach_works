@@ -312,6 +312,14 @@ def job_card_onload(doc, method=None):
 	doc.set_onload("coach_works", info)
 
 
+def workstation_before_insert(doc, method=None):
+	"""A new place takes many workers at once (see install.sync_workstation_capacity)."""
+	from coach_works.install import WORKSTATION_CAPACITY
+
+	if (doc.get("production_capacity") or 0) <= 1:
+		doc.production_capacity = WORKSTATION_CAPACITY
+
+
 def stock_entry_before_validate(doc, method=None):
 	"""A job's stock entries carry the job; its Manufacture entries use the right materials."""
 	if not doc.get("job_card"):

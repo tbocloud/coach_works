@@ -165,6 +165,91 @@ class TestWorkerApi(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.db.get_value("Workstation", busy, "production_capacity"), 3)
 
+	def test_new_workstation_gets_capacity(self):
+		plain = make_workstation("_Test Coach WS-Api New", "Work In Progress - _TC")
+		self.assertEqual(
+			frappe.db.get_value("Workstation", plain, "production_capacity"), WORKSTATION_CAPACITY
+		)
+		kept = frappe.get_doc(
+			{
+				"doctype": "Workstation",
+				"workstation_name": "_Test Coach WS-Api Three",
+				"warehouse": "Work In Progress - _TC",
+				"production_capacity": 3,
+			}
+		).insert()
+		self.assertEqual(kept.production_capacity, 3)
+
+	def open_row(self, card: str, minutes_ago: int) -> None:
+		"""An open log written past the app, as a second request racing the first could leave."""
+		doc = frappe.get_doc("Job Card", card)
+		doc.append(
+			"time_logs",
+			{
+				"employee": self.worker,
+				"from_time": now_datetime() - timedelta(minutes=minutes_ago),
+				"completed_qty": 0,
+			},
+		)
+		doc.save()
+
+	def test_start_closes_every_open_row(self):
+		third_job, _estimate, _so = make_ordered_job()
+		card_c = job_cards(third_job)[0]
+		self.open_row(self.card_a, 60)
+		self.open_row(self.card_b, 50)
+		result = self.start(card_c, minutes_ago=10)
+		self.assertEqual(result, {"ok": True, "stopped": self.card_b})
+		(row_a,) = self.my_rows(self.card_a)
+		(row_b,) = self.my_rows(self.card_b)
+		(row_c,) = self.my_rows(card_c)
+		# one after the other: ERPNext refuses two closed logs of one worker that overlap
+		self.assertEqual(get_datetime(row_a.to_time), get_datetime(row_b.from_time))
+		self.assertEqual(get_datetime(row_b.to_time), get_datetime(row_c.from_time))
+		self.assertEqual(api.running_logs(self.worker)[0].row, row_c.name)
+		self.assertEqual(len(api.running_logs(self.worker)), 1)
+
+	def test_start_refused_when_the_earlier_job_cannot_stop(self):
+		self.start(self.card_a, minutes_ago=60)
+		work_order = frappe.db.get_value("Job Card", self.card_a, "work_order")
+		frappe.db.set_value("Work Order", work_order, "status", "Closed")
+		result = self.start(self.card_b, minutes_ago=30)
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("Your earlier job could not be stopped. Ask your supervisor."))
+		self.assertEqual(self.my_rows(self.card_b), [])
+		(row_a,) = self.my_rows(self.card_a)
+		self.assertIsNone(row_a.to_time)
+
+	def test_running_log_skips_finished_cards(self):
+		self.start(self.card_a, minutes_ago=60)
+		frappe.db.set_value("Job Card", self.card_a, "status", "Completed")
+		self.assertIsNone(api.running_log(self.worker))
+		self.assertTrue(self.start(self.card_b, minutes_ago=30)["ok"])
+
+	def test_start_at_another_place_refused(self):
+		elsewhere = frappe.get_all(
+			"Job Card",
+			filters={"work_order": frappe.db.get_value("Job Card", self.card_a, "work_order")},
+			pluck="name",
+			order_by="sequence_id asc",
+		)[1]
+		self.assertNotEqual(frappe.db.get_value("Job Card", elsewhere, "workstation"), self.place)
+		result = self.start(elsewhere)
+		self.assertFalse(result["ok"])
+		self.assertTrue(result["refused"])
+		self.assertEqual(self.my_rows(elsewhere), [])
+
+	def test_my_cards_puts_time_today_before_the_rest(self):
+		self.start(self.card_a, minutes_ago=3)
+		self.stop(self.card_a, minutes_ago=1)
+		# the other card changed last, so by date alone it would come first
+		frappe.db.set_value(
+			"Job Card", self.card_b, "modified", now_datetime() + timedelta(minutes=1), update_modified=False
+		)
+		frappe.set_user(self.worker_user)
+		names = [card["job_card"] for card in api.my_cards()["cards"]]
+		self.assertLess(names.index(self.card_a), names.index(self.card_b))
+
 	def option(self, card: str) -> str:
 		operation = frappe.db.get_value("Job Card", card, "operation")
 		return next(iter(_work_done_options(operation)), "")
@@ -296,6 +381,38 @@ class TestWorkerApi(ERPNextTestSuite):
 			fields=["is_private", "file_url"],
 		)
 		self.assertEqual([(f.is_private, f.file_url) for f in files], [(1, row.photo)])
+
+	def test_attach_photo_drops_exif(self):
+		self.start(self.card_a, minutes_ago=60)
+		stop_id = new_id()
+		self.stop(self.card_a, minutes_ago=10, client_id=stop_id)
+		exif = Image.Exif()
+		exif[0x010F] = "Test Camera Maker"
+		buffer = io.BytesIO()
+		Image.new("RGB", (8, 8), "blue").save(buffer, "JPEG", exif=exif)
+		self.assertTrue(Image.open(io.BytesIO(buffer.getvalue())).getexif())
+		request = EnvironBuilder(
+			method="POST", data={"file": (io.BytesIO(buffer.getvalue()), "photo.jpg", "image/jpeg")}
+		).get_request()
+		with patch.object(frappe.local, "request", request, create=True):
+			result = api.attach_photo(stop_id)
+		self.assertTrue(result["ok"], result)
+		stored = frappe.get_doc("File", {"file_url": result["photo"]}).get_content()
+		image = Image.open(io.BytesIO(stored))
+		self.assertEqual(image.format, "JPEG")
+		self.assertFalse(image.getexif())
+
+	def test_attach_photo_of_another_users_stop_refused(self):
+		self.start(self.card_a, minutes_ago=60)
+		stop_id = new_id()
+		self.stop(self.card_a, minutes_ago=10, client_id=stop_id)
+		other_user, _other = make_worker("Coach Test Api Worker Three", ["Coach Worker"])
+		frappe.set_user(other_user)
+		result = api.attach_photo(stop_id)
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("This action could not be found."))
+		(row,) = self.my_rows(self.card_a)
+		self.assertFalse(row.photo)
 
 	def test_attach_photo_refuses_a_file_that_is_not_an_image(self):
 		self.start(self.card_a, minutes_ago=60)

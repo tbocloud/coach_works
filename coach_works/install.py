@@ -89,6 +89,8 @@ def sync_workstation_capacity():
 		.set(workstation.production_capacity, WORKSTATION_CAPACITY)
 		.where(IfNull(workstation.production_capacity, 0) <= 1)
 	).run()
+	# ERPNext reads the capacity through the document cache
+	frappe.clear_document_cache("Workstation")
 
 
 def sync_module_def():
