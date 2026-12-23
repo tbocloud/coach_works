@@ -262,6 +262,11 @@ def _need_read(doctype: str):
 		raise frappe.PermissionError
 
 
+def _once(parents: list) -> list:
+	"""Each parent once: a child-table filter returns a parent for every matching child row."""
+	return list({p.name: p for p in parents}.values())
+
+
 def _rows_with_total(rows: list) -> dict:
 	return {"rows": rows, "total": flt(sum(r["amount"] for r in rows), 2)}
 
@@ -281,7 +286,7 @@ def _paid_section(invoice: str) -> dict:
 		limit_page_length=MAX_ROWS,
 	)
 	rows = []
-	for parent in parents:
+	for parent in _once(parents):
 		doc = frappe.get_doc("Payment Entry", parent.name)
 		doc.check_permission("read")
 		amount = sum(
@@ -334,7 +339,7 @@ def _journal_section(invoice: str) -> dict:
 		limit_page_length=MAX_ROWS,
 	)
 	rows = []
-	for parent in parents:
+	for parent in _once(parents):
 		doc = frappe.get_doc("Journal Entry", parent.name)
 		doc.check_permission("read")
 		amount = sum(

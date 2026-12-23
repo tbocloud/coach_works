@@ -292,3 +292,17 @@ class TestSkills(ERPNextTestSuite):
 		self.assertEqual(
 			self.call("why_outstanding", invoice=si.name), {"error": "Not available for your role"}
 		)
+
+	def test_payment_listed_once_when_the_filter_returns_it_twice(self):
+		si = self._invoice(make_coach_job())
+		pe = self._payment(si, 400)
+		real = frappe.get_list
+
+		def doubled(doctype, *args, **kwargs):
+			rows = real(doctype, *args, **kwargs)
+			return rows + rows if doctype == "Payment Entry" and kwargs.get("filters") else rows
+
+		with patch("frappe.get_list", side_effect=doubled):
+			row = self.call("why_outstanding", invoice=si.name)["invoices"][0]
+		self.assertEqual([r["payment_entry"] for r in row["paid"]["rows"]], [pe.name])
+		self.assertEqual(row["paid"]["total"], 400)
