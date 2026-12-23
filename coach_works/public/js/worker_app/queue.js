@@ -2,7 +2,10 @@
 //
 // Every action goes into the queue first (IndexedDB), with a client_id and the phone time `at`.
 // flush() sends the waiting rows one at a time, in order, with `phone_now` taken at send time:
-// - a network error (or a gateway error during a deploy) leaves the row for the next try;
+// - a network error leaves the row for the next try;
+// - a server error (5xx) or "too many requests" (429) leaves the row too, tried again after
+//   5 s, 15 s, 60 s, then every 2 minutes; after 10 tries it is marked "not sent". While a row
+//   waits for its next try, the rows after it wait too, so the order is kept;
 // - {ok: false, refused: true} marks the row "not sent" with the server's reason, until dismissed;
 // - {ok: false, pending: true} (the same id is still running on the server) is tried again later;
 // - HTTP 403, or a stale CSRF token, means the session is gone: the login screen shows, the queue stays;
@@ -22,15 +25,17 @@ export const METHODS = {
 
 const RETRY_MS = 30 * 1000;
 const PENDING_RETRY_MS = 5 * 1000;
-const GATEWAY_ERRORS = [502, 503, 504];
+const BACKOFF_MS = [5 * 1000, 15 * 1000, 60 * 1000, 2 * 60 * 1000];
+export const MAX_SERVER_TRIES = 10;
+const TOO_MANY_REQUESTS = 429;
 
 const config = {
 	csrfToken: null,
 	onChange: () => {},
 	onAuthLost: () => {},
 	onSent: () => {},
-	// a string, or a function giving it in the current language
-	serverError: "Server error",
+	// the text for a key, in the current language
+	text: (key) => key,
 };
 let flushing = false;
 let flushAgain = false;
@@ -107,7 +112,7 @@ function stripTags(text) {
 export class CallError extends Error {
 	constructor(kind, message, status) {
 		super(message || kind);
-		this.kind = kind; // "network" | "auth" | "refused"
+		this.kind = kind; // "network" | "server" | "auth" | "refused"
 		this.status = status;
 	}
 }
@@ -119,7 +124,12 @@ function noteClock(response) {
 }
 
 function serverErrorText() {
-	return typeof config.serverError === "function" ? config.serverError() : config.serverError;
+	return config.text("server_error");
+}
+
+// The wait before try number `attempts + 1` of a row the server could not take
+export function backoff(attempts) {
+	return BACKOFF_MS[Math.min(Math.max(attempts, 1), BACKOFF_MS.length) - 1];
 }
 
 function setOnline(value) {
@@ -158,8 +168,8 @@ async function post(method, body, headers, options = {}) {
 	if (response.ok) return data ? data.message : null;
 	const message = serverMessage(data);
 	const excType = data && data.exc_type;
-	if (GATEWAY_ERRORS.includes(response.status)) {
-		throw new CallError("network", message, response.status);
+	if (response.status >= 500 || response.status === TOO_MANY_REQUESTS) {
+		throw new CallError("server", message || serverErrorText(), response.status);
 	}
 	const sessionGone =
 		response.status === 403 ||
@@ -194,15 +204,17 @@ function upload(stopClientId, blob) {
 	return post(METHODS.attach_photo, form, {});
 }
 
-// Put an action in the queue and start sending. `extra.label` names the card for the banner;
-// `extra.photo` is a Blob sent after the Stop. Returns the queued action.
-export async function enqueue(method, args, extra = {}) {
+export class SaveError extends Error {}
+
+function makeRows(method, args, extra) {
 	const row = {
 		method,
 		args: { client_id: newId(), at: new Date().toISOString(), ...args },
 		label: extra.label || "",
 		status: "waiting",
 		reason: null,
+		attempts: 0,
+		nextTry: 0,
 		created: Date.now(),
 	};
 	if (method === "log_for") delete row.args.at;
@@ -215,13 +227,56 @@ export async function enqueue(method, args, extra = {}) {
 			label: row.label,
 			status: "waiting",
 			reason: null,
+			attempts: 0,
+			nextTry: 0,
 			created: Date.now(),
 		});
 	}
-	const added = await store.queueAdd(rows);
+	return rows;
+}
+
+// When the phone cannot keep the action (IndexedDB failed) but the network is there:
+// send it now. Resolves with the server's answer; throws a CallError when it was not taken.
+async function sendNow(rows) {
+	const [row, photoRow] = rows;
+	const answer = await send(row);
+	if (answer && answer.ok) {
+		sentRows.push({ ...row, seq: Date.now(), photo: null, sentAt: Date.now() });
+		if (photoRow) {
+			try {
+				await send(photoRow);
+			} catch (e) {
+				return { ...answer, photoFailed: true };
+			}
+		}
+	}
+	return answer || { ok: false, refused: true, reason: serverErrorText() };
+}
+
+// Put an action in the queue and start sending. `extra.label` names the card for the banner;
+// `extra.photo` is a Blob sent after the Stop.
+// Resolves with {queued: row}, or {direct: answer} when the phone could not keep it but sent it
+// at once. Throws a SaveError when it could neither keep nor send it: nothing was done.
+export async function enqueue(method, args, extra = {}) {
+	const rows = makeRows(method, args, extra);
+	let added;
+	try {
+		added = await store.queueAdd(rows);
+	} catch (storeError) {
+		if (!online) throw new SaveError("not kept");
+		let answer;
+		try {
+			answer = await sendNow(rows);
+		} catch (callError) {
+			throw new SaveError(callError.kind || "not sent");
+		}
+		config.onChange();
+		if (answer.ok) config.onSent();
+		return { direct: answer };
+	}
 	config.onChange();
 	flush();
-	return added[0];
+	return { queued: added[0] };
 }
 
 export function items() {
@@ -264,6 +319,12 @@ export async function flush() {
 		const rows = await store.queueAll();
 		for (const row of rows) {
 			if (row.status !== "waiting") continue;
+			const wait = (row.nextTry || 0) - Date.now();
+			if (wait > 0) {
+				// backing off after a server error; later rows keep their place behind it
+				scheduleRetry(wait);
+				break;
+			}
 			if (row.method === "attach_photo") {
 				const stopRow = rows.find(
 					(r) => r.args.client_id === row.args.stop_client_id && r.seq < row.seq
@@ -286,7 +347,20 @@ export async function flush() {
 					config.onAuthLost();
 					break;
 				}
-				answer = { ok: false, refused: true, reason: error.message };
+				if (error.kind === "server") {
+					row.attempts = (row.attempts || 0) + 1;
+					if (row.attempts < MAX_SERVER_TRIES) {
+						row.nextTry = Date.now() + backoff(row.attempts);
+						await store.queuePut(row);
+						scheduleRetry(backoff(row.attempts));
+						config.onChange();
+						break;
+					}
+					// given up: it shows as "not sent" and the rows after it go on
+					answer = { ok: false, refused: true, reason: config.text("server_gave_up") };
+				} else {
+					answer = { ok: false, refused: true, reason: error.message };
+				}
 			}
 			if (answer && answer.ok) {
 				row.status = "done";

@@ -327,6 +327,25 @@ function tick() {
 	}
 }
 
+// Keep (or, if the phone cannot keep it, send at once) an action. Resolves with null when it is
+// done, or with the text to show when nothing was saved, so the person can try again.
+async function saveAction(method, args, extra) {
+	let result;
+	try {
+		result = await queue.enqueue(method, args, extra);
+	} catch (error) {
+		if (error.message === "auth") return t("login_again");
+		return t("save_failed");
+	}
+	const answer = result.direct;
+	if (answer) {
+		// sent at once: show what the server said, as the queue banner would
+		if (answer.refused) infoSheet(`${t("not_sent")} ${answer.reason || ""}`.trim());
+		else if (answer.photoFailed) infoSheet(t("photo_not_sent"));
+	}
+	return null;
+}
+
 // ---------- worker ----------
 
 async function onStart(card, cards) {
@@ -338,7 +357,12 @@ async function onStart(card, cards) {
 		);
 		if (!yes) return;
 	}
-	await queue.enqueue("start", { job_card: card.job_card }, { label: cardLabel(card) });
+	const problem = await saveAction(
+		"start",
+		{ job_card: card.job_card },
+		{ label: cardLabel(card) }
+	);
+	if (problem) infoSheet(problem);
 }
 
 function openStopSheet(card) {
@@ -420,8 +444,9 @@ function openStopSheet(card) {
 			return;
 		}
 		save.disabled = true;
-		close();
-		await queue.enqueue(
+		error.textContent = "";
+		// the sheet closes only once the Stop is kept, so nothing typed is lost
+		const problem = await saveAction(
 			"stop",
 			{
 				job_card: card.job_card,
@@ -431,6 +456,12 @@ function openStopSheet(card) {
 			},
 			{ label: cardLabel(card), photo }
 		);
+		if (problem) {
+			error.textContent = problem;
+			refresh();
+			return;
+		}
+		close();
 	});
 
 	append(body, [
@@ -586,8 +617,8 @@ function openLogSheet(card) {
 			return;
 		}
 		save.disabled = true;
-		close();
-		await queue.enqueue(
+		error.textContent = "";
+		const problem = await saveAction(
 			"log_for",
 			{
 				job_card: card.job_card,
@@ -599,6 +630,12 @@ function openLogSheet(card) {
 			},
 			{ label: cardLabel(card) }
 		);
+		save.disabled = false;
+		if (problem) {
+			error.textContent = problem;
+			return;
+		}
+		close();
 	});
 
 	append(body, [
@@ -838,13 +875,14 @@ function loginScreen() {
 		submit.disabled = false;
 		submit.textContent = t("login");
 	});
-	const waiting = state.rows.filter((row) => row.status === "waiting").length;
+	const unsent = state.rows.some((row) => row.status === "waiting" || row.status === "refused");
 	return [
 		h("header", { class: "cwp-header" }, h("h1", { class: "cwp-title" }, "Coach Works")),
 		h(
 			"main",
 			{ class: "cwp-main" },
-			state.needLogin || waiting ? h("p", { class: "cwp-note" }, t("login_again")) : null,
+			state.needLogin ? h("p", { class: "cwp-note" }, t("login_again")) : null,
+			unsent ? h("p", { class: "cwp-note cwp-note-bad" }, t("unsent_on_phone")) : null,
 			form,
 			langSwitch(),
 			h("a", { class: "cwp-link", href: "/login?redirect-to=/cw" }, t("office_login"))
@@ -880,7 +918,23 @@ async function logout() {
 		}
 	}
 	await store.clearAll().catch(() => null);
+	await clearShellCaches();
 	window.location.reload();
+}
+
+// The service worker's copies of the page: the next person starts from a fresh page
+async function clearShellCaches() {
+	if (!("caches" in window)) return;
+	try {
+		const keys = await window.caches.keys();
+		await Promise.all(
+			keys
+				.filter((key) => key.startsWith("cw-shell-"))
+				.map((key) => window.caches.delete(key))
+		);
+	} catch (e) {
+		// nothing kept, or not allowed: the reload still works
+	}
 }
 
 function openMenu() {
@@ -969,7 +1023,7 @@ export async function startApp(root) {
 	setLang(getLang());
 	queue.configure({
 		csrfToken: state.boot.csrf_token,
-		serverError: () => t("server_error"),
+		text: t,
 		onChange: refreshRows,
 		onAuthLost: () => {
 			state.needLogin = true;

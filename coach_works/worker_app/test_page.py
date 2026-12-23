@@ -27,15 +27,16 @@ class TestWorkerPage(ERPNextTestSuite):
 		self.addCleanup(setattr, frappe.local, "flags", frappe.local.flags)
 		frappe.local.flags = frappe._dict(frappe.local.flags)
 
-	def get(self, path: str, user: str):
+	def get(self, path: str, user: str, csrf_token: str | None = None):
 		frappe.set_user(user)
 		# a fresh session record, as a real request has
-		frappe.local.session.data = frappe._dict()
+		frappe.local.session.data = frappe._dict(csrf_token=csrf_token)
+		frappe.local.flags.commit = False
 		set_request(method="GET", path=path)
 		return get_response(path)
 
-	def page(self, user: str) -> tuple[str, dict]:
-		response = self.get("/cw", user)
+	def page(self, user: str, csrf_token: str | None = None) -> tuple[str, dict]:
+		response = self.get("/cw", user, csrf_token)
 		self.assertEqual(response.status_code, 200)
 		html = response.get_data(as_text=True)
 		self.assertRegex(html, BUNDLE_JS)
@@ -60,6 +61,18 @@ class TestWorkerPage(ERPNextTestSuite):
 		self.assertTrue(boot["csrf_token"])
 		self.assertEqual(boot["csrf_token"], frappe.local.session.data.csrf_token)
 		self.assertEqual(boot["employee_name"], frappe.db.get_value("Employee", employee, "employee_name"))
+		# a new token is saved with the session, so this GET must be committed
+		self.assertTrue(frappe.local.flags.commit)
+
+	def test_cw_keeps_an_existing_token_without_a_commit(self):
+		user, _employee = make_worker("Coach Test Page Token", ["Coach Worker"])
+		_html, boot = self.page(user, csrf_token="kept-token")
+		self.assertEqual(boot["csrf_token"], "kept-token")
+		self.assertFalse(frappe.local.flags.commit)
+
+	def test_cw_guest_page_commits_nothing(self):
+		self.page("Guest")
+		self.assertFalse(frappe.local.flags.commit)
 
 	def test_cw_renders_for_supervisor(self):
 		user, _employee = make_worker("Coach Test Page Boss", ["Coach Supervisor"])

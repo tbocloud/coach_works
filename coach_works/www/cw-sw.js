@@ -80,7 +80,8 @@ self.addEventListener("fetch", (event) => {
 	} else if (url.pathname === MANIFEST) {
 		event.respondWith(networkFirst(request, MANIFEST));
 	} else if (url.pathname.startsWith("/assets/")) {
-		// bundle names carry a hash, so a kept copy is never out of date
+		// Bundles carry a hash in their name. Other files (the icons) do not, but every build
+		// renames this cache and drops the old one, so a kept copy lasts only until the next deploy.
 		event.respondWith(cacheFirst(request));
 	}
 });
