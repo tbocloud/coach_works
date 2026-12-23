@@ -406,6 +406,7 @@ class TestWorkerApi(ERPNextTestSuite):
 		self.start(self.card_a, minutes_ago=60)
 		stop_id = new_id()
 		self.stop(self.card_a, minutes_ago=10, client_id=stop_id)
+		frappe.set_user("Administrator")
 		other_user, _other = make_worker("Coach Test Api Worker Three", ["Coach Worker"])
 		frappe.set_user(other_user)
 		result = api.attach_photo(stop_id)
