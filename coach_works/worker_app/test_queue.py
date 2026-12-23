@@ -1,6 +1,6 @@
 import frappe
-from frappe import _
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe import _
 from frappe.utils import add_days, add_to_date, now_datetime
 
 from coach_works.tests.factory import make_worker, setup_coach_settings
