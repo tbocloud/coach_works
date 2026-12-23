@@ -7,6 +7,7 @@ Nothing here returns a price, cost, rate or amount.
 
 import io
 import json
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -20,6 +21,8 @@ from coach_works.worker_app.queue import PHOTO_SUFFIX, canonical_id, corrected, 
 
 CLOSED_STATUSES = ("Completed", "Cancelled")
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
+# a small file can claim a huge picture; it is refused before it is decoded
+MAX_PHOTO_PIXELS = 25_000_000
 PHOTO_FORMATS = ("JPEG", "PNG", "WEBP")
 JPEG_QUALITY = 85
 CARD_FIELDS = [
@@ -32,6 +35,17 @@ CARD_FIELDS = [
 	"track_semi_finished_goods",
 	"is_corrective_job_card",
 ]
+
+
+@contextmanager
+def app_saves():
+	"""Let a worker-only user's Job Card saves through `job_card_validate` for this call only."""
+	before = frappe.flags.cw_app
+	frappe.flags.cw_app = True
+	try:
+		yield
+	finally:
+		frappe.flags.cw_app = before
 
 
 def _app_user() -> tuple[str, str]:
@@ -254,9 +268,10 @@ def card_view(
 def my_cards() -> dict:
 	"""The cards this user may work on: running first, then worked on today, then the latest changed."""
 	user, employee = _app_user()
+	company = frappe.db.get_value("Employee", employee, "company")
 	cards = frappe.get_list(
 		"Job Card",
-		filters={"docstatus": 0, "status": ["not in", CLOSED_STATUSES]},
+		filters={"docstatus": 0, "status": ["not in", CLOSED_STATUSES], "company": company},
 		fields=CARD_FIELDS,
 		order_by="modified desc",
 		limit_page_length=0,
@@ -301,7 +316,8 @@ def start(job_card: str, client_id: str, at: str, phone_now: str) -> dict:
 			card.db_set("status", "Work In Progress")
 		return {"stopped": stopped}
 
-	return once(client_id, "start", job_card, run)
+	with app_saves():
+		return once(client_id, "start", job_card, run)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -329,7 +345,8 @@ def stop(
 		card.save()
 		return {"log": row.name}
 
-	return once(client_id, "stop", job_card, run)
+	with app_saves():
+		return once(client_id, "stop", job_card, run)
 
 
 def _photo_upload() -> bytes:
@@ -347,7 +364,10 @@ def _photo_upload() -> bytes:
 	from PIL import Image, ImageOps
 
 	try:
-		Image.open(io.BytesIO(content)).verify()
+		image = Image.open(io.BytesIO(content))
+		if image.width * image.height > MAX_PHOTO_PIXELS:
+			raise ValueError("too many pixels")
+		image.verify()
 		# verify() leaves the image unusable, so it is opened again to be saved
 		image = Image.open(io.BytesIO(content))
 		if image.format not in PHOTO_FORMATS:
@@ -398,4 +418,5 @@ def attach_photo(stop_client_id: str) -> dict:
 		return {"photo": file.file_url}
 
 	job_card = stop_action.job_card if stop_action else None
-	return once(stop_client_id + PHOTO_SUFFIX, "photo", job_card, run)
+	with app_saves():
+		return once(stop_client_id + PHOTO_SUFFIX, "photo", job_card, run)

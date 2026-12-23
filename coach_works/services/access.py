@@ -1,4 +1,5 @@
-"""Who may see which Job Card: a Coach Worker sees the cards they worked on and the open cards at their place."""
+"""Who may see which Job Card: a Coach Worker sees the cards they worked on and the open cards of
+their own company at their place."""
 
 import frappe
 
@@ -16,13 +17,18 @@ def _employees_of(user: str) -> list[str]:
 	return frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
 
 
+def worker_place_and_company(user: str) -> tuple[str | None, str | None]:
+	"""(Workstation set as the workplace, company) of the user's Employee that has a workplace."""
+	for employee in _employees_of(user):
+		place, company = frappe.db.get_value("Employee", employee, ["coach_workstation", "company"])
+		if place:
+			return place, company
+	return None, None
+
+
 def worker_place(user: str) -> str | None:
 	"""The Workstation set as the workplace on the user's Employee."""
-	for employee in _employees_of(user):
-		place = frappe.db.get_value("Employee", employee, "coach_workstation")
-		if place:
-			return place
-	return None
+	return worker_place_and_company(user)[0]
 
 
 def job_card_query(user: str | None = None) -> str | None:
@@ -39,9 +45,11 @@ def job_card_query(user: str | None = None) -> str | None:
 		"`tabJob Card`.`name` in (select `parent` from `tabJob Card Time Log` "
 		f"where `parenttype` = 'Job Card' and `employee` in ({names}))"
 	)
-	if place := worker_place(user):
+	place, company = worker_place_and_company(user)
+	if place and company:
 		condition = (
 			f"({condition} or (`tabJob Card`.`workstation` = {frappe.db.escape(place)} "
+			f"and `tabJob Card`.`company` = {frappe.db.escape(company)} "
 			"and `tabJob Card`.`docstatus` = 0))"
 		)
 	return condition
@@ -54,9 +62,16 @@ def job_card_has_permission(doc, ptype=None, user=None, **kwargs) -> bool:
 	employees = set(_employees_of(user))
 	if not employees:
 		return False
-	place = worker_place(user)
-	if place and doc.get("workstation") == place and doc.docstatus == 0:
-		# an open card at the worker's place, including their first log on a card with no rows yet
+	place, company = worker_place_and_company(user)
+	if (
+		place
+		and company
+		and doc.get("workstation") == place
+		and doc.get("company") == company
+		and doc.docstatus == 0
+	):
+		# an open card of their company at the worker's place, including their first log on a card
+		# with no rows yet
 		return True
 	if doc.is_new():
 		return False

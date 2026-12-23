@@ -1,6 +1,8 @@
 import io
 import json
+import struct
 import uuid
+import zlib
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -40,6 +42,21 @@ def iso_z(moment: datetime) -> str:
 def phone_times(minutes_ago: int) -> dict:
 	now = datetime.now(UTC)
 	return {"at": iso_z(now - timedelta(minutes=minutes_ago)), "phone_now": iso_z(now)}
+
+
+def png_header(width: int, height: int) -> bytes:
+	"""A small PNG file that says it is `width` x `height` pixels."""
+
+	def chunk(kind: bytes, data: bytes) -> bytes:
+		return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+	header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+	return (
+		b"\x89PNG\r\n\x1a\n"
+		+ chunk(b"IHDR", header)
+		+ chunk(b"IDAT", zlib.compress(b"\x00" * 64))
+		+ chunk(b"IEND", b"")
+	)
 
 
 def all_keys(value) -> list[str]:
@@ -426,6 +443,49 @@ class TestWorkerApi(ERPNextTestSuite):
 			result = api.attach_photo(stop_id)
 		self.assertFalse(result["ok"])
 		self.assertEqual(result["reason"], _("Only a photo can be added."))
+
+	def test_attach_photo_refuses_a_huge_picture_before_decoding_it(self):
+		self.start(self.card_a, minutes_ago=60)
+		stop_id = new_id()
+		self.stop(self.card_a, minutes_ago=10, client_id=stop_id)
+		content = png_header(6000, 6000)
+		self.assertLess(len(content), 1024)
+		request = EnvironBuilder(
+			method="POST", data={"file": (io.BytesIO(content), "photo.png", "image/png")}
+		).get_request()
+		with (
+			patch.object(frappe.local, "request", request, create=True),
+			patch("PIL.ImageOps.exif_transpose") as transpose,
+		):
+			result = api.attach_photo(stop_id)
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("Only a photo can be added."))
+		transpose.assert_not_called()
+		(row,) = self.my_rows(self.card_a)
+		self.assertFalse(row.photo)
+
+	def test_worker_saves_cards_only_through_the_app(self):
+		frappe.set_user(self.worker_user)
+		doc = frappe.get_doc("Job Card", self.card_a)
+		doc.append("time_logs", {"employee": self.worker, "from_time": now_datetime(), "completed_qty": 0})
+		with self.assertRaises(frappe.PermissionError) as caught:
+			doc.save()
+		self.assertIn("Use the worker app for this.", str(caught.exception))
+		# through the app it works, and the permission ends with the call
+		self.assertTrue(self.start(self.card_a)["ok"])
+		self.assertFalse(frappe.flags.cw_app)
+		self.assertEqual(len(self.my_rows(self.card_a)), 1)
+
+	def test_my_cards_lists_only_own_company_cards(self):
+		frappe.db.set_value("Job Card", self.card_b, "company", "_Test Coach Other Company")
+		frappe.set_user(self.worker_user)
+		names = [card["job_card"] for card in api.my_cards()["cards"]]
+		self.assertIn(self.card_a, names)
+		self.assertNotIn(self.card_b, names)
+		result = self.start(self.card_b)
+		self.assertFalse(result["ok"])
+		self.assertTrue(result["refused"])
+		self.assertEqual(self.my_rows(self.card_b), [])
 
 	def test_non_app_user_refused(self):
 		outsider = make_user("coach.test.api.outsider@example.com", ["Accounts User"])

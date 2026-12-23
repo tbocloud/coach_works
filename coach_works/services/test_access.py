@@ -5,7 +5,8 @@ from frappe.utils import add_to_date, now_datetime
 from coach_works.services.access import job_card_has_permission
 from coach_works.services.production import get_start_plan, start_work
 from coach_works.setup.roles import sync_permissions, sync_roles
-from coach_works.tests.factory import make_ordered_job, make_worker, setup_coach_settings
+from coach_works.tests.factory import COMPANY, make_ordered_job, make_worker, setup_coach_settings
+from coach_works.worker_app.api import app_saves
 
 STORE = "Stores - _TC"
 
@@ -39,7 +40,9 @@ class TestAccess(ERPNextTestSuite):
 				**row,
 			},
 		)
-		doc.save()
+		# a worker-only user saves Job Cards only through the worker app
+		with app_saves():
+			doc.save()
 		frappe.set_user("Administrator")
 		return frappe.get_doc("Job Card", card)
 
@@ -95,10 +98,49 @@ class TestAccess(ERPNextTestSuite):
 
 	def test_new_card_is_allowed_only_at_their_place(self):
 		place = self.place_worker_at(self.first)
-		new_card = frappe.new_doc("Job Card", workstation=place)
+		new_card = frappe.new_doc("Job Card", workstation=place, company=COMPANY)
 		self.assertTrue(job_card_has_permission(new_card, user=self.worker_user))
-		elsewhere = frappe.new_doc("Job Card", workstation="Nowhere")
+		elsewhere = frappe.new_doc("Job Card", workstation="Nowhere", company=COMPANY)
 		self.assertFalse(job_card_has_permission(elsewhere, user=self.worker_user))
+		other_company = frappe.new_doc("Job Card", workstation=place, company="_Test Coach Other Company")
+		self.assertFalse(job_card_has_permission(other_company, user=self.worker_user))
+
+	def test_worker_sees_only_own_company_cards_at_their_place(self):
+		place = self.place_worker_at(self.first)
+		job, _estimate, _so = make_ordered_job()
+		work_order = start_work(job.name, get_start_plan(job.name), STORE)
+		other = frappe.get_all(
+			"Job Card", filters={"work_order": work_order}, pluck="name", order_by="sequence_id asc"
+		)[0]
+		self.assertEqual(frappe.db.get_value("Job Card", other, "workstation"), place)
+		# the same workstation, but a card of another company
+		frappe.db.set_value("Job Card", other, "company", "_Test Coach Other Company")
+		self.assertEqual(frappe.db.get_value("Employee", self.worker, "company"), COMPANY)
+		frappe.set_user(self.worker_user)
+		listed = frappe.get_list("Job Card", pluck="name")
+		self.assertIn(self.first, listed)
+		self.assertNotIn(other, listed)
+		self.assertTrue(frappe.has_permission("Job Card", "write", self.first))
+		self.assertFalse(frappe.has_permission("Job Card", "read", other))
+
+	def test_worker_cannot_save_a_card_outside_the_worker_app(self):
+		self.place_worker_at(self.first)
+		frappe.set_user(self.worker_user)
+		doc = frappe.get_doc("Job Card", self.first)
+		doc.append(
+			"time_logs",
+			{
+				"employee": self.worker,
+				"from_time": now_datetime(),
+				"to_time": add_to_date(now_datetime(), hours=1),
+				"completed_qty": 0,
+			},
+		)
+		with self.assertRaises(frappe.PermissionError) as caught:
+			doc.save()
+		self.assertIn("Use the worker app for this.", str(caught.exception))
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Job Card Time Log", {"parent": self.first}))
 
 	def test_work_done_must_be_an_option(self):
 		operation = frappe.db.get_value("Job Card", self.first, "operation")
@@ -142,5 +184,6 @@ class TestAccess(ERPNextTestSuite):
 		frappe.set_user(self.worker_user)
 		doc = frappe.get_doc("Job Card", self.first)
 		doc.time_logs[0].logged_by = "Administrator"
-		doc.save()
+		with app_saves():
+			doc.save()
 		self.assertEqual(frappe.get_doc("Job Card", self.first).time_logs[0].logged_by, self.worker_user)
