@@ -99,7 +99,8 @@ def _find_employee(phone10: str) -> dict | None:
 	return None
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest login is the purpose
+# Guest access is the point: this is the login itself.
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
 def login(phone: str, pin: str) -> dict:
 	"""Log a worker or supervisor in with phone number and 4-digit PIN."""
 	phone10 = last10(phone)
