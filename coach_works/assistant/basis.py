@@ -35,7 +35,8 @@ def _words(row) -> str:
 	if field == "docstatus":
 		return {0: "drafts only", 1: "submitted only", 2: "cancelled only"}.get(value, f"status {value}")
 	if isinstance(value, list | tuple):
-		value = " and ".join(map(str, value)) if op == "between" else ", ".join(map(str, value))
+		parts = [str(v) for v in value]
+		value = " and ".join(parts) if op == "between" else ", ".join(parts)
 	if op == "is":
 		return f"{label} {'is set' if str(value).lower() == 'set' else 'is not set'}"
 	return f"{label} {OPERATORS.get(op, op)} {value}"
