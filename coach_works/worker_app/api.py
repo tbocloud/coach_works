@@ -100,6 +100,8 @@ def _close_running(rows: list, end) -> None:
 	ERPNext refuses two closed logs of one employee that overlap, so two left open by mistake
 	cannot both end at `end`. A card that cannot be saved stops the Start.
 	"""
+	if not rows:
+		return
 	ends = [row.from_time for row in rows[1:]] + [end]
 	by_card: dict[str, dict] = {}
 	for row, to_time in zip(rows, ends, strict=True):
