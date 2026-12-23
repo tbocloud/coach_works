@@ -44,37 +44,47 @@ class TestKeepWorkersOutOfDesk(ERPNextTestSuite):
 class TestLogin(ERPNextTestSuite):
 	PHONE = "+91 98470 12345"
 	DIGITS = "9847012345"
+	IP = "10.9.8.7"
 
 	def setUp(self):
 		setup_coach_settings()
 		sync_roles()
 		sync_permissions()
 		self.addCleanup(frappe.set_user, "Administrator")
-		self.user, self.employee = make_worker("Coach Test Login", ["Coach Worker"])
-		frappe.db.set_value(
-			"Employee",
-			self.employee,
-			{"cell_number": self.PHONE, "status": "Active", "app_pin_locked": 0},
-		)
-		self.set_pin("4321")
-		frappe.local.request_ip = "10.9.8.7"
+		# login_as needs a real request and session; stand in for it, and put the old one back
+		self.addCleanup(setattr, frappe.local, "login_manager", getattr(frappe.local, "login_manager", None))
 		frappe.local.login_manager = SimpleNamespace(login_as=frappe.set_user)
-		self.clear_counters()
-		self.addCleanup(self.clear_counters)
+		frappe.local.request_ip = self.IP
+		self.user, self.employee = self.make_staff("Coach Test Login", ["Coach Worker"], self.PHONE, "4321")
+		self.addCleanup(self.clear_counters, self.DIGITS)
+		self.clear_counters(self.DIGITS)
+
+	def make_staff(self, first_name, roles, phone, pin):
+		user, employee = make_worker(first_name, roles)
+		frappe.db.set_value(
+			"Employee", employee, {"cell_number": phone, "status": "Active", "app_pin_locked": 0}
+		)
+		doc = frappe.get_doc("Employee", employee)
+		doc.app_pin = pin
+		doc.save()
+		digits = auth.last10(phone)
+		self.addCleanup(self.clear_counters, digits)
+		self.clear_counters(digits)
+		return user, employee
+
+	def clear_counters(self, digits: str):
+		auth._delete(auth._phone_key(digits))
+		auth._delete(auth._day_key(digits))
+		auth._delete(auth._ip_key(self.IP))
 
 	def set_pin(self, pin: str):
 		employee = frappe.get_doc("Employee", self.employee)
 		employee.app_pin = pin
 		employee.save()
 
-	def clear_counters(self):
-		frappe.cache.delete_value(auth._phone_key(self.DIGITS))
-		frappe.cache.delete_value(auth._ip_key("10.9.8.7"))
-		frappe.cache.delete_value(auth._day_key(self.DIGITS))
-
-	def fail(self, pin: str = "0000") -> str:
+	def fail(self, pin: str = "0000", phone: str | None = None) -> str:
 		with self.assertRaises(frappe.AuthenticationError) as caught:
-			auth.login(self.DIGITS, pin)
+			auth.login(phone or self.DIGITS, pin)
 		return str(caught.exception)
 
 	def test_login_ok(self):
@@ -89,6 +99,13 @@ class TestLogin(ERPNextTestSuite):
 	def test_wrong_pin(self):
 		self.assertIn("Wrong phone number or PIN.", self.fail())
 
+	def test_unknown_phone(self):
+		self.assertIn("Wrong phone number or PIN.", self.fail("4321", phone="9111111111"))
+		auth._delete(auth._phone_key("9111111111"))
+
+	def test_empty_pin_refused(self):
+		self.assertIn("Wrong phone number or PIN.", self.fail(""))
+
 	def test_inactive_employee_refused(self):
 		frappe.db.set_value("Employee", self.employee, "status", "Left")
 		self.assertIn("Wrong phone number or PIN.", self.fail("4321"))
@@ -98,11 +115,20 @@ class TestLogin(ERPNextTestSuite):
 			self.fail()
 		self.assertIn("Too many wrong tries.", self.fail("4321"))
 
+	def test_ip_limit_is_twenty(self):
+		for i in range(auth.IP_TRIES_PER_15_MIN):
+			phone = f"98000000{i:02d}"
+			self.fail("0000", phone=phone)
+			auth._delete(auth._phone_key(phone))
+		self.assertIn("Too many wrong tries.", self.fail("4321"))
+
 	def test_ten_failures_lock(self):
-		for _i in range(10):
-			self.fail()
-			frappe.cache.delete_value(auth._phone_key(self.DIGITS))
-			frappe.cache.delete_value(auth._ip_key("10.9.8.7"))
+		with patch.object(frappe.db, "commit") as commit:
+			for _i in range(10):
+				self.fail()
+				auth._delete(auth._phone_key(self.DIGITS))
+				auth._delete(auth._ip_key(self.IP))
+			commit.assert_called()
 		self.assertEqual(frappe.db.get_value("Employee", self.employee, "app_pin_locked"), 1)
 		self.assertIn("This PIN is locked.", self.fail("4321"))
 
@@ -112,13 +138,43 @@ class TestLogin(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Employee", self.employee, "app_pin_locked"), 0)
 		self.assertTrue(auth.login(self.DIGITS, "8765")["ok"])
 
+	def test_saving_without_a_new_pin_keeps_the_lock(self):
+		frappe.db.set_value("Employee", self.employee, "app_pin_locked", 1)
+		frappe.get_doc("Employee", self.employee).save()
+		self.assertEqual(frappe.db.get_value("Employee", self.employee, "app_pin_locked"), 1)
+
+	def test_pin_must_be_four_digits(self):
+		for bad in ("123", "12345", "12a4"):
+			with self.assertRaises(frappe.ValidationError):
+				self.set_pin(bad)
+
 	def test_no_coach_role(self):
-		user, employee = make_worker("Coach Test Plain", ["Employee"])
-		frappe.db.set_value("Employee", employee, {"cell_number": "9000000001", "status": "Active"})
-		doc = frappe.get_doc("Employee", employee)
-		doc.app_pin = "1111"
-		doc.save()
-		self.addCleanup(frappe.cache.delete_value, auth._phone_key("9000000001"))
+		self.make_staff("Coach Test Plain", ["Employee"], "9000000001", "1111")
 		with self.assertRaises(frappe.AuthenticationError) as caught:
 			auth.login("9000000001", "1111")
 		self.assertIn("This app is for workshop staff.", str(caught.exception))
+
+	def test_supervisor_only_user_logs_in_as_supervisor(self):
+		_, _employee = self.make_staff("Coach Test Sup", ["Coach Supervisor"], "9000000002", "2222")
+		self.assertEqual(auth.login("9000000002", "2222")["role"], "supervisor")
+
+	def test_manager_and_system_manager_use_normal_login(self):
+		for i, role in enumerate(("Coach Manager", "System Manager")):
+			phone = f"900000010{i}"
+			self.make_staff(f"Coach Test {role}", [role], phone, "3333")
+			with self.assertRaises(frappe.AuthenticationError) as caught:
+				auth.login(phone, "3333")
+			self.assertIn("Use your normal login for this account.", str(caught.exception))
+
+	def test_administrator_is_refused(self):
+		frappe.db.set_value("Employee", self.employee, "user_id", "Administrator")
+		with self.assertRaises(frappe.AuthenticationError) as caught:
+			auth.login(self.DIGITS, "4321")
+		self.assertIn("Use your normal login for this account.", str(caught.exception))
+
+	def test_disabled_user_refused_without_naming_them(self):
+		frappe.db.set_value("User", self.user, "enabled", 0)
+		with self.assertRaises(frappe.AuthenticationError) as caught:
+			auth.login(self.DIGITS, "4321")
+		self.assertIn("This app is for workshop staff.", str(caught.exception))
+		self.assertNotIn(self.user, str(caught.exception))
