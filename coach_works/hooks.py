@@ -99,7 +99,12 @@ doc_events = {
 
 before_request = ["coach_works.worker_app.auth.keep_workers_out_of_desk"]
 
-scheduler_events = {"daily": ["coach_works.assistant.api.delete_old_conversations"]}
+scheduler_events = {
+	"daily": [
+		"coach_works.assistant.api.delete_old_conversations",
+		"coach_works.worker_app.queue.delete_old_actions",
+	]
+}
 
 permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}
 
