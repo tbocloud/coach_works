@@ -1,4 +1,4 @@
-"""Who may see which Job Card: a Coach Worker sees only the cards they worked on."""
+"""Who may see which Job Card: a Coach Worker sees the cards they worked on and the open cards at their place."""
 
 import frappe
 
@@ -16,6 +16,15 @@ def _employees_of(user: str) -> list[str]:
 	return frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
 
 
+def worker_place(user: str) -> str | None:
+	"""The Workstation set as the workplace on the user's Employee."""
+	for employee in _employees_of(user):
+		place = frappe.db.get_value("Employee", employee, "coach_workstation")
+		if place:
+			return place
+	return None
+
+
 def job_card_query(user: str | None = None) -> str | None:
 	"""SQL condition for Job Card lists. Time logs and the card's `employee` table are both
 	rows of Job Card Time Log, so one look-up covers both."""
@@ -26,10 +35,16 @@ def job_card_query(user: str | None = None) -> str | None:
 	if not employees:
 		return "1=0"
 	names = ", ".join(frappe.db.escape(e) for e in employees)
-	return (
+	condition = (
 		"`tabJob Card`.`name` in (select `parent` from `tabJob Card Time Log` "
 		f"where `parenttype` = 'Job Card' and `employee` in ({names}))"
 	)
+	if place := worker_place(user):
+		condition = (
+			f"({condition} or (`tabJob Card`.`workstation` = {frappe.db.escape(place)} "
+			"and `tabJob Card`.`docstatus` = 0))"
+		)
+	return condition
 
 
 def job_card_has_permission(doc, ptype=None, user=None, **kwargs) -> bool:
@@ -39,10 +54,12 @@ def job_card_has_permission(doc, ptype=None, user=None, **kwargs) -> bool:
 	employees = set(_employees_of(user))
 	if not employees:
 		return False
-	if doc.is_new():
-		# a worker's first log on a card: the card has no rows yet, so they cannot be matched.
-		# Left open on purpose; how a worker's work is tagged is decided in the app project.
+	place = worker_place(user)
+	if place and doc.get("workstation") == place and doc.docstatus == 0:
+		# an open card at the worker's place, including their first log on a card with no rows yet
 		return True
+	if doc.is_new():
+		return False
 	rows = list(doc.get("time_logs") or []) + list(doc.get("employee") or [])
 	if any(row.get("employee") in employees for row in rows):
 		return True

@@ -66,6 +66,42 @@ class TestAccess(ERPNextTestSuite):
 		frappe.set_user(self.supervisor_user)
 		self.assertGreaterEqual(len(frappe.get_list("Job Card", pluck="name")), 2)
 
+	def place_worker_at(self, card: str) -> str:
+		place = frappe.db.get_value("Job Card", card, "workstation")
+		frappe.db.set_value("Employee", self.worker, "coach_workstation", place)
+		return place
+
+	def test_worker_sees_open_cards_at_their_place(self):
+		place = self.place_worker_at(self.first)
+		frappe.set_user(self.worker_user)
+		self.assertEqual(frappe.db.get_value("Employee", self.worker, "coach_workstation"), place)
+		listed = frappe.get_list("Job Card", pluck="name")
+		self.assertIn(self.first, listed)
+		for name in listed:
+			self.assertEqual(frappe.db.get_value("Job Card", name, "workstation"), place)
+		self.assertTrue(frappe.has_permission("Job Card", "write", self.first))
+
+	def test_worker_without_place_sees_only_own_cards(self):
+		frappe.set_user(self.worker_user)
+		self.assertEqual(frappe.get_list("Job Card", pluck="name"), [])
+		self.assertFalse(frappe.has_permission("Job Card", "read", self.first))
+
+	def test_submitted_card_at_place_is_not_visible(self):
+		self.place_worker_at(self.first)
+		frappe.db.set_value("Job Card", self.first, "docstatus", 1)
+		frappe.set_user(self.worker_user)
+		self.assertNotIn(self.first, frappe.get_list("Job Card", pluck="name"))
+
+	def test_new_card_is_allowed_only_at_their_place(self):
+		place = self.place_worker_at(self.first)
+		frappe.set_user(self.worker_user)
+		self.assertTrue(
+			frappe.has_permission("Job Card", "create", doc=frappe.new_doc("Job Card", workstation=place))
+		)
+		self.assertFalse(
+			frappe.has_permission("Job Card", "create", doc=frappe.new_doc("Job Card", workstation="Nowhere"))
+		)
+
 	def test_work_done_must_be_an_option(self):
 		operation = frappe.db.get_value("Job Card", self.first, "operation")
 		frappe.db.set_value("Operation", operation, "work_done_options", "Cutting\n Welding \n\n")
