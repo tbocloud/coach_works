@@ -5,62 +5,118 @@ Every time from the phone is moved by the gap between the server clock and the p
 """
 
 import json
+import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 import frappe
+from dateutil import parser
 from frappe import _
-from frappe.utils import add_days, get_datetime, now_datetime
+from frappe.utils import add_days, convert_utc_to_system_timezone, now_datetime
 
 MAX_FUTURE_SECONDS = 120
 MAX_PAST_HOURS = 48
 KEEP_DAYS = 30
-SAVEPOINT = "cw_worker_action"
+
+
+def _wrong_clock():
+	frappe.throw(_("The phone time is wrong. Ask your supervisor."))
+
+
+def _utc(value: str) -> datetime:
+	"""A phone time string as an aware UTC datetime; a string without an offset counts as UTC."""
+	try:
+		parsed = parser.parse(value)
+	except (ValueError, OverflowError, TypeError, AttributeError):
+		_wrong_clock()
+	if parsed.tzinfo is None:
+		return parsed.replace(tzinfo=UTC)
+	return parsed.astimezone(UTC)
 
 
 def corrected(at: str, phone_now: str) -> datetime:
-	"""A time taken on the phone, moved to the server clock: at + (server now - phone now)."""
-	server_now = now_datetime()
-	result = get_datetime(at) + (server_now - get_datetime(phone_now))
-	seconds_ahead = (result - server_now).total_seconds()
+	"""A time taken on the phone, moved to the server clock: at + (server now - phone now).
+
+	Returns a naive datetime in the site time zone.
+	"""
+	if not at or not phone_now:
+		_wrong_clock()
+	offset = datetime.now(UTC) - _utc(phone_now)
+	result_utc = _utc(at) + offset
+	result = convert_utc_to_system_timezone(result_utc.replace(tzinfo=None)).replace(tzinfo=None)
+	seconds_ahead = (result - now_datetime()).total_seconds()
 	if seconds_ahead > MAX_FUTURE_SECONDS or seconds_ahead < -MAX_PAST_HOURS * 3600:
-		frappe.throw(_("The phone time is wrong. Ask your supervisor."))
+		_wrong_clock()
 	return result
+
+
+def _check_client_id(client_id: str) -> str:
+	try:
+		return uuid.UUID(client_id).hex
+	except (ValueError, AttributeError, TypeError):
+		frappe.throw(_("The action id is not valid."))
+
+
+def _stored_result(client_id: str) -> dict:
+	"""The result of an earlier call with this id; refused for another user's id."""
+	# for_update reads the latest committed row, not this transaction's older snapshot
+	stored = frappe.db.get_value(
+		"Worker App Action", client_id, ["user", "status", "result"], as_dict=True, for_update=True
+	)
+	if not stored:
+		frappe.throw(_("This action could not be found."))
+	if stored.user != frappe.session.user:
+		frappe.throw(_("This action belongs to another user."), frappe.PermissionError)
+	if stored.status == "pending" or not stored.result:
+		return {"ok": False, "pending": True}
+	return json.loads(stored.result)
 
 
 def once(client_id: str, action: str, job_card: str | None, fn: Callable[[], dict]) -> dict:
 	"""Run fn once for this client_id; a replay returns the stored result and does nothing."""
-	stored = frappe.db.get_value("Worker App Action", client_id, ["user", "result"], as_dict=True)
-	if stored:
-		if stored.user != frappe.session.user:
-			frappe.throw(_("This action belongs to another user."), frappe.PermissionError)
-		return json.loads(stored.result or "{}")
+	from coach_works.worker_app.auth import employee_of
 
-	frappe.db.savepoint(SAVEPOINT)
+	key = _check_client_id(client_id)
+	# savepoint names are per id, so two calls in one transaction never share one
+	insert_point, run_point = f"cw_ins_{key}", f"cw_run_{key}"
+
+	# the row goes in first: its unique name makes two requests with one id take turns
+	frappe.db.savepoint(insert_point)
+	try:
+		frappe.get_doc(
+			{
+				"doctype": "Worker App Action",
+				"client_id": client_id,
+				"user": frappe.session.user,
+				"employee": employee_of(frappe.session.user),
+				"action": action,
+				"job_card": job_card,
+				"status": "pending",
+			}
+		).insert(ignore_permissions=True)
+	except frappe.DuplicateEntryError:
+		frappe.db.rollback(save_point=insert_point)
+		return _stored_result(client_id)
+
+	frappe.db.savepoint(run_point)
 	try:
 		result = {"ok": True, **fn()}
 		status, reason = "done", None
-	except frappe.ValidationError as error:
-		frappe.db.rollback(save_point=SAVEPOINT)
+	except (frappe.ValidationError, frappe.PermissionError) as error:
+		frappe.db.rollback(save_point=run_point)
+		frappe.clear_messages()
 		reason = str(error)
 		result = {"ok": False, "refused": True, "reason": reason}
 		status = "refused"
 
-	from coach_works.worker_app.auth import employee_of
-
-	frappe.get_doc(
-		{
-			"doctype": "Worker App Action",
-			"client_id": client_id,
-			"user": frappe.session.user,
-			"employee": employee_of(frappe.session.user),
-			"action": action,
-			"job_card": job_card,
-			"status": status,
-			"reason": reason,
-			"result": json.dumps(result, default=str),
-		}
-	).insert(ignore_permissions=True)
+	# the same JSON shape on the first run and on a replay
+	result = json.loads(frappe.as_json(result))
+	frappe.db.set_value(
+		"Worker App Action",
+		client_id,
+		{"status": status, "reason": reason, "result": json.dumps(result)},
+		update_modified=False,
+	)
 	return result
 
 
