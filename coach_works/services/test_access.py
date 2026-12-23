@@ -2,6 +2,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_to_date, now_datetime
 
+from coach_works.services.access import job_card_has_permission
 from coach_works.services.production import get_start_plan, start_work
 from coach_works.setup.roles import sync_permissions, sync_roles
 from coach_works.tests.factory import make_ordered_job, make_worker, setup_coach_settings
@@ -94,13 +95,10 @@ class TestAccess(ERPNextTestSuite):
 
 	def test_new_card_is_allowed_only_at_their_place(self):
 		place = self.place_worker_at(self.first)
-		frappe.set_user(self.worker_user)
-		self.assertTrue(
-			frappe.has_permission("Job Card", "create", doc=frappe.new_doc("Job Card", workstation=place))
-		)
-		self.assertFalse(
-			frappe.has_permission("Job Card", "create", doc=frappe.new_doc("Job Card", workstation="Nowhere"))
-		)
+		new_card = frappe.new_doc("Job Card", workstation=place)
+		self.assertTrue(job_card_has_permission(new_card, user=self.worker_user))
+		elsewhere = frappe.new_doc("Job Card", workstation="Nowhere")
+		self.assertFalse(job_card_has_permission(elsewhere, user=self.worker_user))
 
 	def test_work_done_must_be_an_option(self):
 		operation = frappe.db.get_value("Job Card", self.first, "operation")
