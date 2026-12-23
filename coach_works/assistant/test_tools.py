@@ -295,7 +295,7 @@ class TestGlobalSearch(ERPNextTestSuite):
 		self.as_user(make_user("ai.canveh@example.com", ["Coach Office"]))
 		seen = self.call(text="KL07UR4321")
 		self.assertIn("Customer Vehicle", [r["doctype"] for r in seen["results"]])
-		self.as_user(make_user("ai.noveh@example.com", ["Blogger"]))
+		self.as_user(make_user("ai.noveh@example.com", ["Desk User"]))
 		data = self.call(text="KL07UR4321")
 		self.assertNotIn("Customer Vehicle", [r["doctype"] for r in data["results"]])
 
