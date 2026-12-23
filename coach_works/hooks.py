@@ -69,6 +69,9 @@ doc_events = {
 		"before_cancel": "coach_works.events.delivery_note_before_cancel",
 		"on_cancel": "coach_works.events.delivery_note_on_cancel",
 	},
+	"Employee": {
+		"validate": "coach_works.worker_app.auth.reset_lock_on_new_pin",
+	},
 	"Job Card": {
 		"before_insert": "coach_works.events.job_card_before_insert",
 		"validate": "coach_works.events.job_card_validate",
