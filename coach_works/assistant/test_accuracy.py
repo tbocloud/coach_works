@@ -114,7 +114,7 @@ class TestAccuracy(ERPNextTestSuite):
 
 	def test_count_by_status(self):
 		job = make_coach_job()
-		frappe.db.set_value("Coach Job", job.name, "status", "Delivered")
+		frappe.db.set_value("Coach Job", job.name, "status", "Closed")
 		make_coach_job()
 		expected = {
 			status: count
