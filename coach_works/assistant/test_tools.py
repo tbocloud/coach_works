@@ -4,7 +4,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.assistant import tools
-from coach_works.tests.factory import make_build_rows, make_coach_job, make_user
+from coach_works.tests.factory import make_build_rows, make_coach_job, make_company, make_user
 
 
 class TestTools(ERPNextTestSuite):
@@ -18,7 +18,10 @@ class TestTools(ERPNextTestSuite):
 
 	def test_find_records_respects_permissions(self):
 		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
-		self.assertEqual(self.call("find_records", doctype="Sales Invoice"), {"error": "Not permitted"})
+		self.assertEqual(
+			self.call("find_records", doctype="Sales Invoice"),
+			{"error": "You cannot see Sales Invoice records."},
+		)
 
 	def test_supervisor_gets_no_currency(self):
 		job = make_coach_job()
@@ -83,6 +86,46 @@ class TestTools(ERPNextTestSuite):
 		rows = self.call("find_records", doctype="Coach Job", fields=["name", "balance_due"])
 		self.assertTrue(rows)
 		self.assertTrue(all("balance_due" not in r for r in rows))
+
+	def test_refusal_no_read(self):
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		out = self.call("find_records", doctype="Sales Invoice")
+		self.assertEqual(out, {"error": "You cannot see Sales Invoice records."})
+
+	def test_refusal_no_record(self):
+		job = make_coach_job()
+		other = make_company("_Test AI Other Co", "_TAO")
+		user = make_user("ai.office@example.com", ["Coach Office"])
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": user, "allow": "Company", "for_value": other}
+		).insert(ignore_permissions=True)
+		self.as_user(user)
+		out = self.call("get_record", doctype="Coach Job", name=job.name)
+		self.assertEqual(out, {"error": "You cannot open this Coach Job."})
+
+	def test_refusal_blocked(self):
+		out = self.call("find_records", doctype="AI Assistant Provider")
+		self.assertEqual(out, {"error": "AI Assistant Provider is not available to the assistant."})
+		out = self.call("get_record", doctype="User", name="Administrator")
+		self.assertEqual(out, {"error": "User is not available to the assistant."})
+
+	def test_refused_sentences(self):
+		self.assertEqual(tools.Refused("no_read", "X").sentence(), "You cannot see X records.")
+		self.assertIsInstance(tools.Refused("blocked", "X"), frappe.PermissionError)
+
+	def test_unknown_field_did_you_mean(self):
+		out = self.call("find_records", doctype="Coach Job", filters={"custmer": "X"})
+		self.assertTrue(out["error"].startswith("No field custmer on Coach Job. Did you mean customer"), out)
+		out = self.call("find_records", doctype="Coach Job", filters={"zzzzzzzz": "X"})
+		self.assertEqual(out, {"error": "No field zzzzzzzz on Coach Job."})
+
+	def test_left_out_fields(self):
+		make_coach_job()
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		out = self.call("find_records", doctype="Coach Job", fields=["name", "balance_due"])
+		self.assertEqual(out["left_out"], ["balance_due — not allowed"])
+		self.assertTrue(out["rows"])
+		self.assertTrue(all("balance_due" not in r for r in out["rows"]))
 
 	def test_count_by(self):
 		make_coach_job()
@@ -160,7 +203,7 @@ class TestTools(ERPNextTestSuite):
 		):
 			out = self.call("find_records", doctype=doctype, filters=filters)
 			self.assertIn("error", out, filters)
-			self.assertTrue(out["error"].startswith("Cannot filter on"), out)
+			self.assertTrue(out["error"].startswith("You cannot filter on"), out)
 		out = self.call(
 			"count_by", doctype="Coach Job", group_by="job_type", filters={"balance_due": [">", 1]}
 		)

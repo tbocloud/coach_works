@@ -4,6 +4,7 @@ Every tool runs as the current session user through frappe.get_list, frappe.get_
 frappe.has_permission. Nothing here writes, and nothing uses ignore_permissions.
 """
 
+import difflib
 import json
 import re
 from collections.abc import Callable
@@ -15,10 +16,30 @@ MAX_RESULT_CHARS = 12000
 MAX_LIMIT = 100
 MAX_CHILD_ROWS = 50
 NUMERIC_TYPES = ("Currency", "Float", "Int", "Percent", "Long Int")
+BLOCKED_DOCTYPES = {"User", "AI Assistant Provider", "Coach Works AI Settings", "AI Usage Log"}
 MONEY_ROLES = {"Coach Manager", "Coach Office", "System Manager", "Accounts User", "Accounts Manager"}
 MONEY_NUMBER_TYPES = ("Float", "Percent")
 MONEY_NAME_RE = re.compile("rate|cost|price|margin|amount|valuation")
 SKIP_TYPES = ("Section Break", "Column Break", "Tab Break", "HTML", "Button", "Image", "Fold", "Heading")
+
+
+REFUSAL_SENTENCES = {
+	"no_read": "You cannot see {doctype} records.",
+	"no_record": "You cannot open this {doctype}.",
+	"blocked": "{doctype} is not available to the assistant.",
+}
+
+
+class Refused(frappe.PermissionError):
+	"""A read the assistant refuses, with a sentence the user can be told."""
+
+	def __init__(self, kind: str, doctype: str):
+		self.kind = kind
+		self.doctype = doctype
+		super().__init__(self.sentence())
+
+	def sentence(self) -> str:
+		return REFUSAL_SENTENCES[self.kind].format(doctype=self.doctype)
 
 
 @dataclass
@@ -77,8 +98,10 @@ def _readable_fields(doctype: str, parenttype: str | None = None) -> dict:
 
 
 def _check_read(doctype: str):
+	if doctype in BLOCKED_DOCTYPES:
+		raise Refused("blocked", doctype)
 	if not frappe.has_permission(doctype, "read"):
-		raise frappe.PermissionError
+		raise Refused("no_read", doctype)
 
 
 def _describe_doctype(doctype):
@@ -101,6 +124,18 @@ def _default_fields(doctype: str, readable: dict) -> list:
 		if f in readable and f not in seen:
 			seen.append(f)
 	return seen
+
+
+def _field_error(field, doctype: str, readable: dict) -> ValueError:
+	"""Why `field` cannot be used on `doctype`: not readable, or not a field (with close matches)."""
+	if isinstance(field, str) and frappe.get_meta(doctype).has_field(field):
+		return ValueError(f"You cannot filter on {field}.")
+	message = f"No field {field} on {doctype}."
+	if isinstance(field, str):
+		close = difflib.get_close_matches(field, list(readable), n=3, cutoff=0.5)
+		if close:
+			message = f"{message} Did you mean {', '.join(close)}?"
+	return ValueError(message)
 
 
 def _check_filters(doctype: str, filters, readable: dict):
@@ -133,17 +168,20 @@ def _check_filters(doctype: str, filters, readable: dict):
 		else:
 			table = next((t for t in meta.get_table_fields() if t.options == dt), None)
 			if not table or table.fieldname not in readable:
-				raise ValueError(f"Cannot filter on {field}")
+				raise ValueError(f"You cannot filter on {field}.")
 			allowed = _readable_fields(dt, parenttype=doctype)
 		if not isinstance(field, str) or field not in allowed:
-			raise ValueError(f"Cannot filter on {field}")
+			raise _field_error(field, dt, allowed)
 	return rows
 
 
 def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 	_check_read(doctype)
 	readable = _readable_fields(doctype)
-	fields = [f for f in (fields or []) if f in readable] or _default_fields(doctype, readable)
+	asked = [f for f in (fields or []) if isinstance(f, str)]
+	meta = frappe.get_meta(doctype)
+	left_out = [f"{f} — not allowed" for f in asked if f not in readable and meta.has_field(f)]
+	fields = [f for f in asked if f in readable] or _default_fields(doctype, readable)
 	try:
 		limit = max(1, min(int(limit or 20), MAX_LIMIT))
 	except (TypeError, ValueError):
@@ -163,12 +201,16 @@ def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 			kwargs["order_by"] = f"{parts[0]} {parts[1].lower() if len(parts) == 2 else 'asc'}"
 		else:
 			raise ValueError("order_by must be '<readable field> [asc|desc]'")
-	return frappe.get_list(doctype, **kwargs)
+	rows = frappe.get_list(doctype, **kwargs)
+	if left_out:
+		return {"rows": rows, "left_out": left_out}
+	return rows
 
 
 def _get_record(doctype, name):
+	_check_read(doctype)
 	if not frappe.has_permission(doctype, "read", doc=name):
-		raise frappe.PermissionError
+		raise Refused("no_record", doctype)
 	doc = frappe.get_doc(doctype, name)
 	readable = _readable_fields(doctype)
 	data = doc.as_dict(no_nulls=True)
@@ -312,6 +354,13 @@ def _dump(result) -> str:
 			if len(text) <= MAX_RESULT_CHARS:
 				return text
 		return dumps({"rows": [], "truncated": True})
+	if isinstance(result, dict) and isinstance(result.get("rows"), list) and "left_out" in result:
+		rows = list(result["rows"])
+		while rows:
+			rows.pop()
+			text = dumps({**result, "rows": rows, "truncated": True})
+			if len(text) <= MAX_RESULT_CHARS:
+				return text
 	if isinstance(result, dict):
 		kept = dict(result)
 		while kept:
@@ -334,6 +383,9 @@ def run(name: str, arguments) -> str:
 		if not isinstance(arguments, dict):
 			return json.dumps({"error": "Arguments must be a JSON object"})
 		return _dump(tool.run(**arguments))
+	except Refused as e:
+		frappe.clear_messages()
+		return json.dumps({"error": e.sentence()})
 	except frappe.PermissionError:
 		frappe.clear_messages()
 		return json.dumps({"error": "Not permitted"})

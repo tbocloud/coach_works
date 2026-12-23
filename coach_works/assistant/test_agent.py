@@ -168,6 +168,16 @@ class TestAgent(ERPNextTestSuite):
 		)
 		self.assertEqual([(l["doctype"], l["name"]) for l in result["links"]], [("Coach Job", "CJ-1")])
 
+	def test_find_records_links_from_both_shapes(self):
+		plain = json.dumps([{"name": "CJ-1"}, {"name": "CJ-2"}])
+		noted = json.dumps({"rows": [{"name": "CJ-1"}, {"name": "CJ-2"}], "left_out": ["x — not allowed"]})
+		for payload in (plain, noted):
+			result, _chat = self.run_agent(
+				[reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")],
+				tool_result=payload,
+			)
+			self.assertEqual([l["name"] for l in result["links"]], ["CJ-1", "CJ-2"])
+
 	def test_links_capped_and_deduplicated(self):
 		rows = [{"name": f"CJ-{i}"} for i in (1, 1, 2, 3, 3, 4, 5, 6, 7)]
 		result, _chat = self.run_agent(

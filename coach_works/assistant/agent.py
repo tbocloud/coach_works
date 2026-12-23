@@ -61,7 +61,13 @@ def _links_from(tool: str, arguments, text: str) -> list:
 		if not doctype:
 			return []
 		# get_record links only the record itself, never its child rows
-		rows = [data] if tool == "get_record" and isinstance(data, dict) else _rows(data)
+		if tool == "get_record" and isinstance(data, dict):
+			rows = [data]
+		elif isinstance(data, dict) and isinstance(data.get("rows"), list):
+			# find_records with a left_out note: {"rows": [...], "left_out": [...]}
+			rows = [r for r in data["rows"] if isinstance(r, dict)]
+		else:
+			rows = _rows(data)
 		for row in rows:
 			if row.get("name"):
 				links.append(
