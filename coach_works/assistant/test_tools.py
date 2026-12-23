@@ -292,7 +292,9 @@ class TestGlobalSearch(ERPNextTestSuite):
 
 		make_customer("_Test Searchable Buyer")
 		rebuild_for_doctype("Customer")
-		self.as_user(make_user("ai.cancust@example.com", ["Coach Office"]))
+		self.as_user("Administrator")
+		self.assertIn("Customer", [r["doctype"] for r in self.call(text="Searchable Buyer")["results"]])
+		self.as_user(make_user("ai.cancust@example.com", ["Coach Office", "Sales User"]))
 		seen = self.call(text="Searchable Buyer")
 		self.assertIn("Customer", [r["doctype"] for r in seen["results"]])
 		self.as_user(make_user("ai.nocust@example.com", ["Coach Worker"]))
