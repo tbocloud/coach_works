@@ -1,4 +1,5 @@
 import frappe
+from frappe import _
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_days, add_to_date, now_datetime
 
@@ -11,7 +12,7 @@ class TestQueue(ERPNextTestSuite):
 		setup_coach_settings()
 		self.addCleanup(frappe.set_user, "Administrator")
 		self.user, self.employee = make_worker("Coach Test Queue", ["Coach Worker"])
-		self.other_user, _ = make_worker("Coach Test Queue Two", ["Coach Worker"])
+		self.other_user, __ = make_worker("Coach Test Queue Two", ["Coach Worker"])
 
 	def test_corrected_shifts_by_offset(self):
 		now = now_datetime()
@@ -51,7 +52,7 @@ class TestQueue(ERPNextTestSuite):
 			frappe.get_doc({"doctype": "ToDo", "description": "cw-test-rollback"}).insert(
 				ignore_permissions=True
 			)
-			frappe.throw("No good")
+			frappe.throw(_("No good"))
 
 		result = queue.once("cw-test-once-2", "stop", None, fn)
 		self.assertTrue(result["refused"])
