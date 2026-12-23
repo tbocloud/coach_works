@@ -9,6 +9,7 @@ from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
+from coach_works.services.access import _is_worker_only
 from coach_works.services.projects import ensure_project
 from coach_works.services.selling import refuse_other_company, reopen_estimates
 from coach_works.services.stage import advance_stage
@@ -247,8 +248,14 @@ def _skip_transfer_of_previous_output(doc):
 
 
 def job_card_validate(doc, method=None):
-	"""Every new time log records who logged it; only allowed people log for others; work done is a listed option."""
+	"""Every new time log records who logged it; only allowed people log for others; work done is a listed option.
+
+	A worker-only user changes Job Cards only through the worker app, which sets `frappe.flags.cw_app`:
+	the read and write rights the app needs would otherwise let them edit any log on a card at their place.
+	"""
 	session_user = frappe.session.user
+	if _is_worker_only(session_user) and not frappe.flags.cw_app:
+		frappe.throw(_("Use the worker app for this."), frappe.PermissionError)
 	roles = set(frappe.get_roles(session_user))
 	supervisor_only = "Coach Supervisor" in roles and "Coach Manager" not in roles
 	options = _work_done_options(doc.get("operation"))
@@ -310,6 +317,14 @@ def job_card_onload(doc, method=None):
 	if doc.is_subcontracted and may_handle_orders():
 		info["subcontract"] = card_info(doc)
 	doc.set_onload("coach_works", info)
+
+
+def workstation_before_insert(doc, method=None):
+	"""A new place takes many workers at once (see install.sync_workstation_capacity)."""
+	from coach_works.install import WORKSTATION_CAPACITY
+
+	if (doc.get("production_capacity") or 0) <= 1:
+		doc.production_capacity = WORKSTATION_CAPACITY
 
 
 def stock_entry_before_validate(doc, method=None):

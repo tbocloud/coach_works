@@ -1,0 +1,421 @@
+// Talking to the server, and the queue of actions that waits for the network.
+//
+// Every action goes into the queue first (IndexedDB), with a client_id and the phone time `at`.
+// flush() sends the waiting rows one at a time, in order, with `phone_now` taken at send time:
+// - a network error leaves the row for the next try;
+// - a server error (5xx) or "too many requests" (429) leaves the row too, tried again after
+//   5 s, 15 s, 60 s, then every 2 minutes; after 10 tries it is marked "not sent". While a row
+//   waits for its next try, the rows after it wait too, so the order is kept;
+// - {ok: false, refused: true} marks the row "not sent" with the server's reason, until dismissed;
+// - {ok: false, pending: true} (the same id is still running on the server) is tried again later;
+// - HTTP 403, or a stale CSRF token, means the session is gone: the login screen shows, the queue stays;
+// - a photo is sent only after its Stop went through; a refused Stop drops its photo.
+import * as store from "./store";
+
+export const METHODS = {
+	login: "coach_works.worker_app.auth.login",
+	my_cards: "coach_works.worker_app.api.my_cards",
+	start: "coach_works.worker_app.api.start",
+	stop: "coach_works.worker_app.api.stop",
+	attach_photo: "coach_works.worker_app.api.attach_photo",
+	supervisor_cards: "coach_works.worker_app.supervisor.supervisor_cards",
+	log_for: "coach_works.worker_app.supervisor.log_for",
+	logout: "logout",
+};
+
+const RETRY_MS = 30 * 1000;
+const PENDING_RETRY_MS = 5 * 1000;
+const BACKOFF_MS = [5 * 1000, 15 * 1000, 60 * 1000, 2 * 60 * 1000];
+export const MAX_SERVER_TRIES = 10;
+const TOO_MANY_REQUESTS = 429;
+
+const config = {
+	csrfToken: null,
+	onChange: () => {},
+	onAuthLost: () => {},
+	onSent: () => {},
+	// the text for a key, in the current language
+	text: (key) => key,
+};
+let flushing = false;
+let flushAgain = false;
+let retryTimer = null;
+// rows sent in this page's life, kept so the screen shows them until the next fresh list
+let sentRows = [];
+// server clock minus phone clock, in ms, from the Date header of the last answer
+let clockOffset = 0;
+let online = typeof navigator === "undefined" ? true : navigator.onLine;
+
+export function configure(options) {
+	Object.assign(config, options);
+}
+
+export function serverNow() {
+	return Date.now() + clockOffset;
+}
+
+export function isOnline() {
+	return online;
+}
+
+export function sent() {
+	return sentRows.slice();
+}
+
+// Forget rows sent before `time`, once a list fetched after them has arrived
+export function forgetSentBefore(time) {
+	sentRows = sentRows.filter((row) => row.sentAt > time);
+}
+
+export function newId() {
+	if (window.crypto && typeof window.crypto.randomUUID === "function") {
+		return window.crypto.randomUUID();
+	}
+	// randomUUID needs https; this is the same version-4 UUID from random bytes
+	const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+	bytes[6] = (bytes[6] & 0x0f) | 0x40;
+	bytes[8] = (bytes[8] & 0x3f) | 0x80;
+	const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(
+		16,
+		20
+	)}-${hex.slice(20)}`;
+}
+
+// The message Frappe put in an error answer, as plain text
+function serverMessage(body) {
+	if (!body) return null;
+	try {
+		if (body._server_messages) {
+			const messages = JSON.parse(body._server_messages);
+			const last = messages.length ? messages[messages.length - 1] : null;
+			if (last) {
+				const parsed = typeof last === "string" ? JSON.parse(last) : last;
+				const text = typeof parsed === "string" ? parsed : parsed.message;
+				if (text) return stripTags(String(text));
+			}
+		}
+	} catch (e) {
+		// fall through to the other fields
+	}
+	if (typeof body.message === "string") return stripTags(body.message);
+	if (typeof body.exception === "string")
+		return stripTags(body.exception.split(":").slice(1).join(":"));
+	return null;
+}
+
+function stripTags(text) {
+	// the text is only ever shown with textContent; this just drops markup Frappe may add
+	return text.replace(/<[^>]*>/g, "").trim();
+}
+
+export class CallError extends Error {
+	constructor(kind, message, status) {
+		super(message || kind);
+		this.kind = kind; // "network" | "server" | "auth" | "refused"
+		this.status = status;
+	}
+}
+
+function noteClock(response) {
+	const date = response.headers.get("Date");
+	const parsed = date ? Date.parse(date) : NaN;
+	if (!Number.isNaN(parsed)) clockOffset = parsed - Date.now();
+}
+
+function serverErrorText() {
+	return config.text("server_error");
+}
+
+// The wait before try number `attempts + 1` of a row the server could not take
+export function backoff(attempts) {
+	return BACKOFF_MS[Math.min(Math.max(attempts, 1), BACKOFF_MS.length) - 1];
+}
+
+function setOnline(value) {
+	if (online !== value) {
+		online = value;
+		config.onChange();
+	}
+}
+
+async function post(method, body, headers, options = {}) {
+	let response;
+	try {
+		response = await fetch(`/api/method/${method}`, {
+			method: "POST",
+			credentials: "same-origin",
+			headers: {
+				Accept: "application/json",
+				"X-Requested-With": "XMLHttpRequest",
+				...(config.csrfToken ? { "X-Frappe-CSRF-Token": config.csrfToken } : {}),
+				...headers,
+			},
+			body,
+		});
+	} catch (e) {
+		setOnline(false);
+		throw new CallError("network");
+	}
+	setOnline(true);
+	noteClock(response);
+	let data = null;
+	try {
+		data = await response.json();
+	} catch (e) {
+		data = null;
+	}
+	if (response.ok) return data ? data.message : null;
+	const message = serverMessage(data);
+	const excType = data && data.exc_type;
+	if (response.status >= 500 || response.status === TOO_MANY_REQUESTS) {
+		throw new CallError("server", message || serverErrorText(), response.status);
+	}
+	const sessionGone =
+		response.status === 403 ||
+		excType === "CSRFTokenError" ||
+		excType === "SessionExpired" ||
+		(response.status === 401 && !options.isLogin);
+	if (sessionGone) {
+		throw new CallError("auth", message, response.status);
+	}
+	throw new CallError("refused", message || serverErrorText(), response.status);
+}
+
+// A direct call (not queued): resolves with `message`, or throws a CallError
+export function call(method, args, options) {
+	return post(
+		METHODS[method] || method,
+		JSON.stringify(args || {}),
+		{ "Content-Type": "application/json" },
+		options
+	);
+}
+
+// The login answer's message is shown to the person as it is, even for a 401
+export function login(phone, pin) {
+	return call("login", { phone, pin }, { isLogin: true });
+}
+
+function upload(stopClientId, blob) {
+	const form = new FormData();
+	form.append("stop_client_id", stopClientId);
+	form.append("file", blob, "photo.jpg");
+	return post(METHODS.attach_photo, form, {});
+}
+
+// Nothing was saved. `kind` is "not kept" (offline and the phone could not keep it), or the
+// CallError kind of the direct send: "network", "server", "auth" or "refused" (with the
+// server's `reason`).
+export class SaveError extends Error {
+	constructor(kind, reason) {
+		super(kind);
+		this.kind = kind;
+		this.reason = reason || null;
+	}
+}
+
+// `extra.attempt` is an object the caller keeps for one sheet: every try from that sheet reuses
+// the first try's client_id and `at`, so a send that reached the server is not done twice.
+function makeRows(method, args, extra) {
+	const first = extra.attempt && extra.attempt.rows ? extra.attempt.rows[0] : null;
+	const row = {
+		method,
+		args: {
+			client_id: first ? first.args.client_id : newId(),
+			at: first && first.args.at ? first.args.at : new Date().toISOString(),
+			...args,
+		},
+		label: extra.label || "",
+		status: "waiting",
+		reason: null,
+		attempts: 0,
+		nextTry: 0,
+		created: Date.now(),
+	};
+	if (method === "log_for") delete row.args.at;
+	const rows = [row];
+	if (extra.photo) {
+		rows.push({
+			method: "attach_photo",
+			args: { stop_client_id: row.args.client_id },
+			photo: extra.photo,
+			label: row.label,
+			status: "waiting",
+			reason: null,
+			attempts: 0,
+			nextTry: 0,
+			created: Date.now(),
+		});
+	}
+	if (extra.attempt) extra.attempt.rows = rows;
+	return rows;
+}
+
+// When the phone cannot keep the action (IndexedDB failed) but the network is there:
+// send it now. Resolves with the server's answer; throws a CallError when it was not taken.
+async function sendNow(rows) {
+	const [row, photoRow] = rows;
+	const answer = await send(row);
+	if (answer && answer.ok) {
+		sentRows.push({ ...row, seq: Date.now(), photo: null, sentAt: Date.now() });
+		if (photoRow) {
+			try {
+				await send(photoRow);
+			} catch (e) {
+				return { ...answer, photoFailed: true };
+			}
+		}
+	}
+	return answer || { ok: false, refused: true, reason: serverErrorText() };
+}
+
+// Put an action in the queue and start sending. `extra.label` names the card for the banner;
+// `extra.photo` is a Blob sent after the Stop.
+// Resolves with {queued: row}, or {direct: answer} when the phone could not keep it but sent it
+// at once. Throws a SaveError when it could neither keep nor send it: nothing was done.
+export async function enqueue(method, args, extra = {}) {
+	const rows = makeRows(method, args, extra);
+	let added;
+	try {
+		added = await store.queueAdd(rows);
+	} catch (storeError) {
+		if (!online) throw new SaveError("not kept");
+		let answer;
+		try {
+			answer = await sendNow(rows);
+		} catch (callError) {
+			throw new SaveError(callError.kind || "not sent", callError.message);
+		}
+		config.onChange();
+		if (answer.ok) config.onSent();
+		return { direct: answer };
+	}
+	config.onChange();
+	flush();
+	return { queued: added[0] };
+}
+
+export function items() {
+	return store.queueAll();
+}
+
+export async function dismiss(seq) {
+	const rows = await store.queueAll();
+	const row = rows.find((r) => r.seq === seq);
+	if (!row) return;
+	// a dismissed Stop takes its photo with it
+	const photos = rows.filter(
+		(r) => r.method === "attach_photo" && r.args.stop_client_id === row.args.client_id
+	);
+	await store.queueDelete([seq, ...photos.map((p) => p.seq)]);
+	config.onChange();
+}
+
+async function send(row) {
+	if (row.method === "attach_photo") {
+		return upload(row.args.stop_client_id, row.photo);
+	}
+	return call(row.method, { ...row.args, phone_now: new Date().toISOString() });
+}
+
+function scheduleRetry(ms) {
+	clearTimeout(retryTimer);
+	retryTimer = setTimeout(flush, ms);
+}
+
+// Send the waiting rows one at a time, in order
+export async function flush() {
+	if (flushing) {
+		flushAgain = true;
+		return;
+	}
+	flushing = true;
+	let anySent = false;
+	try {
+		const rows = await store.queueAll();
+		for (const row of rows) {
+			if (row.status !== "waiting") continue;
+			const wait = (row.nextTry || 0) - Date.now();
+			if (wait > 0) {
+				// backing off after a server error; later rows keep their place behind it
+				scheduleRetry(wait);
+				break;
+			}
+			if (row.method === "attach_photo") {
+				const stopRow = rows.find(
+					(r) => r.args.client_id === row.args.stop_client_id && r.seq < row.seq
+				);
+				if (stopRow && stopRow.status !== "done") {
+					// its Stop was refused (a waiting Stop would have ended this loop)
+					await store.queueDelete([row.seq]);
+					continue;
+				}
+			}
+			let answer;
+			try {
+				answer = await send(row);
+			} catch (error) {
+				if (error.kind === "network") {
+					scheduleRetry(RETRY_MS);
+					break;
+				}
+				if (error.kind === "auth") {
+					config.onAuthLost();
+					break;
+				}
+				if (error.kind === "server") {
+					row.attempts = (row.attempts || 0) + 1;
+					if (row.attempts < MAX_SERVER_TRIES) {
+						row.nextTry = Date.now() + backoff(row.attempts);
+						await store.queuePut(row);
+						scheduleRetry(backoff(row.attempts));
+						config.onChange();
+						break;
+					}
+					// given up: it shows as "not sent" and the rows after it go on
+					answer = { ok: false, refused: true, reason: config.text("server_gave_up") };
+				} else {
+					answer = { ok: false, refused: true, reason: error.message };
+				}
+			}
+			if (answer && answer.ok) {
+				row.status = "done";
+				await store.queueDelete([row.seq]);
+				sentRows.push({ ...row, photo: null, sentAt: Date.now() });
+				anySent = true;
+			} else if (answer && answer.pending) {
+				scheduleRetry(PENDING_RETRY_MS);
+				break;
+			} else {
+				row.status = "refused";
+				row.reason = (answer && answer.reason) || serverErrorText();
+				await store.queuePut(row);
+			}
+			config.onChange();
+		}
+	} catch (e) {
+		// IndexedDB trouble: try again later
+		scheduleRetry(RETRY_MS);
+	} finally {
+		flushing = false;
+	}
+	if (anySent) config.onSent();
+	if (flushAgain) {
+		flushAgain = false;
+		flush();
+	}
+}
+
+// Try again when the network comes back, when the page is shown again, and every 30 seconds
+export function watch() {
+	window.addEventListener("online", () => {
+		setOnline(true);
+		flush();
+	});
+	window.addEventListener("offline", () => setOnline(false));
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "visible") flush();
+	});
+	setInterval(flush, RETRY_MS);
+}

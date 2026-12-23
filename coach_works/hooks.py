@@ -69,6 +69,12 @@ doc_events = {
 		"before_cancel": "coach_works.events.delivery_note_before_cancel",
 		"on_cancel": "coach_works.events.delivery_note_on_cancel",
 	},
+	"Employee": {
+		"validate": [
+			"coach_works.worker_app.auth.keep_phone_digits",
+			"coach_works.worker_app.auth.reset_lock_on_new_pin",
+		],
+	},
 	"Job Card": {
 		"before_insert": "coach_works.events.job_card_before_insert",
 		"validate": "coach_works.events.job_card_validate",
@@ -87,6 +93,9 @@ doc_events = {
 		"on_submit": "coach_works.events.payment_entry_on_submit",
 		"on_cancel": "coach_works.events.payment_entry_on_cancel",
 	},
+	"Workstation": {
+		"before_insert": "coach_works.events.workstation_before_insert",
+	},
 	"Quality Inspection": {
 		"before_validate": "coach_works.events.quality_inspection_before_validate",
 		"validate": "coach_works.events.quality_inspection_validate",
@@ -94,7 +103,14 @@ doc_events = {
 	},
 }
 
-scheduler_events = {"daily": ["coach_works.assistant.api.delete_old_conversations"]}
+before_request = ["coach_works.worker_app.auth.keep_workers_out_of_desk"]
+
+scheduler_events = {
+	"daily": [
+		"coach_works.assistant.api.delete_old_conversations",
+		"coach_works.worker_app.queue.delete_old_actions",
+	]
+}
 
 permission_query_conditions = {"Job Card": "coach_works.services.access.job_card_query"}
 

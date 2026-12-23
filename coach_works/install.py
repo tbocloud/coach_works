@@ -8,6 +8,7 @@ are granted again, with the rights listed in `roles.REVOKED` taken away.
 import os
 
 import frappe
+from frappe.query_builder.functions import IfNull
 
 from coach_works.dashboards import cockpit
 from coach_works.setup import custom_fields, hidden_fields, qc_templates, sidebars
@@ -34,6 +35,8 @@ PAYMENT_TERMS = [
 	("Coach Works Delivery", 20, 60),
 ]
 BUILD_ITEM_GROUP = "Coach Works Build"
+# workers who may log time at one Workstation at the same moment (see sync_workstation_capacity)
+WORKSTATION_CAPACITY = 50
 QUOTATION_PRINT_FORMAT = "Unicorn Quotation"
 # bodies (including cabs) for motor vehicles, 8 digits: GST Settings may ask for at least 6
 DEFAULT_HSN_CODE = "87079000"
@@ -65,10 +68,29 @@ def after_migrate():
 	sync_item_group()
 	sync_payment_terms()
 	sync_settings()
+	sync_workstation_capacity()
 	# after custom_fields.apply: each parameter group carries its operation
 	qc_templates.sync()
 	cockpit.after_migrate()
 	sidebars.apply()
+
+
+def sync_workstation_capacity():
+	"""Several workers log time at one place at the same moment.
+
+	ERPNext checks Job Card time logs for overlap per Workstation against its Production Capacity
+	(default 1), for every employee together, and has no setting to turn that off. A capacity of 1
+	would refuse the second worker's log, so a place with 0 or 1 gets WORKSTATION_CAPACITY.
+	A capacity set above 1 is kept.
+	"""
+	workstation = frappe.qb.DocType("Workstation")
+	(
+		frappe.qb.update(workstation)
+		.set(workstation.production_capacity, WORKSTATION_CAPACITY)
+		.where(IfNull(workstation.production_capacity, 0) <= 1)
+	).run()
+	# ERPNext reads the capacity through the document cache
+	frappe.clear_document_cache("Workstation")
 
 
 def sync_module_def():

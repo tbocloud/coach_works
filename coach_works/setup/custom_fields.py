@@ -91,17 +91,31 @@ CUSTOM_FIELDS = {
 			"insert_after": "is_coach_worker",
 		},
 		{
+			"fieldname": "app_pin_locked",
+			"label": "App PIN Locked",
+			"fieldtype": "Check",
+			"read_only": 1,
+			"insert_after": "app_pin",
+		},
+		{
 			"fieldname": "supervisor_may_log",
 			"label": "Supervisor May Log Work For Others",
 			"fieldtype": "Check",
-			"insert_after": "app_pin",
+			"insert_after": "app_pin_locked",
+		},
+		{
+			"fieldname": "coach_workstation",
+			"label": "Workplace",
+			"fieldtype": "Link",
+			"options": "Workstation",
+			"insert_after": "supervisor_may_log",
 		},
 		{
 			"fieldname": "hourly_cost",
 			"label": "Hourly Cost",
 			"fieldtype": "Currency",
 			"permlevel": 1,
-			"insert_after": "supervisor_may_log",
+			"insert_after": "coach_workstation",
 		},
 	],
 	"Quality Inspection": [
