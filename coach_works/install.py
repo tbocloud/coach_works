@@ -103,7 +103,6 @@ def sync_global_search_settings():
 	for doctype in missing:
 		settings.append("allowed_in_global_search", {"document_type": doctype})
 	settings.save()
-	frappe.cache.hdel("global_search", "search_priorities")
 
 
 def sync_workstation_capacity():
