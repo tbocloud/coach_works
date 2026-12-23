@@ -22,7 +22,7 @@ from coach_works.worker_app.api import (
 	running_logs,
 )
 from coach_works.worker_app.auth import app_role, employee_of
-from coach_works.worker_app.queue import corrected, once
+from coach_works.worker_app.queue import once, site_time
 
 ALL_CARDS_ROLES = {"Coach Manager", "System Manager"}
 REFUSED_DAYS = 7
@@ -70,9 +70,11 @@ def _card_logs(job_cards: list[str]) -> dict[str, list]:
 @frappe.whitelist(methods=["POST"])
 def supervisor_cards() -> dict:
 	"""The open cards of the supervisor's jobs by place, who is on them, the workers the supervisor
-	may log for, and the workers' refused actions of the last 7 days on these cards."""
+	may log for, and the workers' refused actions of the last 7 days on these cards. Only the cards
+	and workers of the supervisor's own company (their Employee's company) are listed."""
 	user, employee = _supervisor()
-	filters = {"docstatus": 0, "status": ["not in", CLOSED_STATUSES]}
+	company = frappe.db.get_value("Employee", employee, "company")
+	filters = {"docstatus": 0, "status": ["not in", CLOSED_STATUSES], "company": company}
 	if not set(frappe.get_roles(user)) & ALL_CARDS_ROLES:
 		filters["coach_supervisor"] = employee
 	cards = frappe.get_list(
@@ -118,7 +120,7 @@ def supervisor_cards() -> dict:
 
 	workers = frappe.get_list(
 		"Employee",
-		filters={"status": "Active", "is_coach_worker": 1, "supervisor_may_log": 1},
+		filters={"status": "Active", "is_coach_worker": 1, "supervisor_may_log": 1, "company": company},
 		fields=["name", "employee_name"],
 		order_by="employee_name asc",
 		limit_page_length=0,
@@ -167,17 +169,21 @@ def log_for(
 	to_time: str,
 	work_done: str,
 	client_id: str,
-	phone_now: str,
+	phone_now: str | None = None,
 	remark: str | None = None,
 ) -> dict:
-	"""Log a finished stretch of work for a worker. The save decides whether this supervisor may."""
+	"""Log a finished stretch of work for a worker. The save decides whether this supervisor may.
+
+	`from_time` and `to_time` are what the supervisor typed, "YYYY-MM-DD HH:MM:SS" on the site's
+	clock; `phone_now` is sent with every queued call and is not used here.
+	"""
 	_supervisor()
 
 	def run() -> dict:
 		# the same lock order as Start: the action row, then the Employee, then the Job Card
 		lock_employee(employee)
-		start = corrected(from_time, phone_now)
-		end = corrected(to_time, phone_now)
+		start = site_time(from_time)
+		end = site_time(to_time)
 		if start >= end:
 			frappe.throw(_("End time must be after start time."))
 		# a running log has no end yet, so ERPNext does not see it overlap; it is not closed here

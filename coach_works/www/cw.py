@@ -1,7 +1,10 @@
 """The worker and supervisor phone page at /cw: one HTML shell; the bundle does the rest."""
 
+from datetime import UTC, datetime
+
 import frappe
 import frappe.sessions
+from frappe.utils import get_system_timezone, now_datetime
 
 from coach_works.worker_app.auth import app_role, employee_of
 
@@ -11,7 +14,17 @@ sitemap = 0
 
 def get_context(context):
 	user = frappe.session.user
-	boot = {"user": user, "role": "guest", "csrf_token": None, "employee_name": None}
+	boot = {
+		"user": user,
+		"role": "guest",
+		"csrf_token": None,
+		"employee_name": None,
+		# times a supervisor types are sent on the site's clock, whatever the phone's zone
+		"time_zone": get_system_timezone(),
+		"utc_offset_minutes": round(
+			(now_datetime() - datetime.now(UTC).replace(tzinfo=None)).total_seconds() / 60
+		),
+	}
 	if user != "Guest":
 		role = app_role(user)
 		boot["role"] = role or "none"

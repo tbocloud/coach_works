@@ -70,6 +70,34 @@ class TestCorrected(ERPNextTestSuite):
 				queue.corrected(iso_z(datetime.now(UTC)), bad)
 
 
+class TestSiteTime(ERPNextTestSuite):
+	def test_typed_time_is_kept_as_it_is(self):
+		typed = (now_datetime() - timedelta(minutes=30)).replace(microsecond=0)
+		got = queue.site_time(typed.strftime("%Y-%m-%d %H:%M:%S"))
+		self.assertIsNone(got.tzinfo)
+		self.assertEqual(got, typed)
+
+	def test_future_and_old_refused(self):
+		wrong = _("The phone time is wrong. Ask your supervisor.")
+		for moment in (add_to_date(now_datetime(), minutes=5), add_to_date(now_datetime(), hours=-49)):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				queue.site_time(moment.strftime("%Y-%m-%d %H:%M:%S"))
+			self.assertIn(wrong, str(caught.exception))
+		# a minute ahead is allowed: the phone and server clocks differ a little
+		queue.site_time(add_to_date(now_datetime(), minutes=1).strftime("%Y-%m-%d %H:%M:%S"))
+
+	def test_a_time_with_a_zone_is_moved_to_the_site_zone(self):
+		with patch("frappe.utils.data.get_system_timezone", return_value="Asia/Kolkata"):
+			moment = datetime.now(UTC) - timedelta(minutes=10)
+			got = queue.site_time(iso_z(moment))
+			self.assertLess(abs((got - (now_datetime() - timedelta(minutes=10))).total_seconds()), 2)
+
+	def test_unparseable_refused(self):
+		for bad in ("not a time", "", None):
+			with self.assertRaises(frappe.ValidationError):
+				queue.site_time(bad)
+
+
 def timezone_ist():
 	from datetime import timezone
 

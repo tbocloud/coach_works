@@ -4,14 +4,21 @@ from datetime import UTC, datetime, timedelta
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe import _
-from frappe.utils import get_datetime
+from frappe.utils import get_datetime, now_datetime
 
 from coach_works.events import _work_done_options
 from coach_works.install import sync_workstation_capacity
 from coach_works.setup.roles import sync_permissions, sync_roles
-from coach_works.tests.factory import make_ordered_job, make_worker, setup_coach_settings
+from coach_works.tests.factory import COMPANY, make_ordered_job, make_worker, setup_coach_settings
 from coach_works.worker_app import api, supervisor
 from coach_works.worker_app.test_api import MONEY_WORDS, all_keys, iso_z, job_cards, new_id, phone_times
+
+OTHER_COMPANY = "_Test Coach Other Company"
+
+
+def site_text(minutes_ago: float) -> str:
+	"""What the phone sends for a time typed `minutes_ago`: the site's clock, no zone."""
+	return (now_datetime() - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class TestSupervisorApi(ERPNextTestSuite):
@@ -44,19 +51,19 @@ class TestSupervisorApi(ERPNextTestSuite):
 		employee: str | None = None,
 		work_done: str | None = None,
 		client_id: str | None = None,
+		phone_now: str | None = None,
 		**details,
 	) -> dict:
 		"""The supervisor logs `employee` (the worker by default) from start_ago to end_ago minutes ago."""
 		frappe.set_user(self.boss_user)
-		now = datetime.now(UTC)
 		return supervisor.log_for(
 			card,
 			employee or self.worker,
-			iso_z(now - timedelta(minutes=start_ago)),
-			iso_z(now - timedelta(minutes=end_ago)),
+			site_text(start_ago),
+			site_text(end_ago),
 			self.option(card) if work_done is None else work_done,
 			client_id or new_id(),
-			iso_z(now),
+			phone_now or iso_z(datetime.now(UTC)),
 			**details,
 		)
 
@@ -212,3 +219,40 @@ class TestSupervisorApi(ERPNextTestSuite):
 		self.assertFalse(result["ok"])
 		self.assertEqual(result["reason"], _("Choose what you did."))
 		self.assertEqual(self.rows(self.card_a), [])
+
+	def test_typed_times_are_kept_whatever_the_phone_clock(self):
+		start, end = site_text(60), site_text(30)
+		# a phone two hours fast and one a day slow: the typed times do not move
+		for phone_now, card in (
+			(iso_z(datetime.now(UTC) + timedelta(hours=2)), self.card_a),
+			(iso_z(datetime.now(UTC) - timedelta(days=1)), self.other_card),
+		):
+			frappe.set_user(self.boss_user)
+			result = supervisor.log_for(card, self.worker, start, end, self.option(card), new_id(), phone_now)
+			self.assertTrue(result["ok"], result)
+			(row,) = self.rows(card)
+			self.assertEqual(get_datetime(row.from_time), get_datetime(start))
+			self.assertEqual(get_datetime(row.to_time), get_datetime(end))
+			# the second card's log must not overlap the first
+			start, end = site_text(25), site_text(10)
+
+	def test_future_or_old_typed_times_refused(self):
+		wrong = _("The phone time is wrong. Ask your supervisor.")
+		for start_ago, end_ago in ((30, -10), (49 * 60, 48 * 60 + 30)):
+			result = self.log(self.card_a, start_ago, end_ago)
+			self.assertFalse(result["ok"])
+			self.assertEqual(result["reason"], wrong)
+		self.assertEqual(self.rows(self.card_a), [])
+
+	def test_supervisor_sees_only_own_company(self):
+		frappe.db.set_value("Job Card", self.card_b, "company", OTHER_COMPANY)
+		self.assertEqual(frappe.db.get_value("Employee", self.boss, "company"), COMPANY)
+		listed = self.by_card(self.cards_of(self.boss_user))
+		self.assertIn(self.card_a, listed)
+		self.assertNotIn(self.card_b, listed)
+		# a manager too sees only their own company's cards and workers
+		manager_user, _manager = make_worker("Coach Test Sup Manager", ["Coach Manager"])
+		self.assertNotIn(self.card_b, self.by_card(self.cards_of(manager_user)))
+		frappe.db.set_value("Employee", self.worker, "company", OTHER_COMPANY)
+		workers = [row["employee"] for row in self.cards_of(self.boss_user)["workers"]]
+		self.assertNotIn(self.worker, workers)

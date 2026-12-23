@@ -1,7 +1,8 @@
 """Idempotency and phone-clock correction for the worker app.
 
 Every write from the phone carries a client_id; `once` makes a replay return the first result.
-Every time from the phone is moved by the gap between the server clock and the phone clock.
+A time the phone measured is moved by the gap between the server clock and the phone clock; a time
+a person typed is read on the site's clock as it is.
 """
 
 import json
@@ -44,6 +45,29 @@ def corrected(at: str, phone_now: str) -> datetime:
 	offset = datetime.now(UTC) - _utc(phone_now)
 	result_utc = _utc(at) + offset
 	result = convert_utc_to_system_timezone(result_utc.replace(tzinfo=None)).replace(tzinfo=None)
+	return _in_window(result)
+
+
+def site_time(value: str) -> datetime:
+	"""A time a person typed, "YYYY-MM-DD HH:MM:SS" on the site's clock, as a naive datetime.
+
+	The phone's clock and time zone play no part. A time with an offset is moved to the site's
+	time zone. Returns a naive datetime in the site time zone.
+	"""
+	if not value:
+		_wrong_clock()
+	try:
+		parsed = parser.parse(value)
+	except (ValueError, OverflowError, TypeError, AttributeError):
+		_wrong_clock()
+	if parsed.tzinfo is not None:
+		utc = parsed.astimezone(UTC).replace(tzinfo=None)
+		parsed = convert_utc_to_system_timezone(utc).replace(tzinfo=None)
+	return _in_window(parsed)
+
+
+def _in_window(result: datetime) -> datetime:
+	"""Refuse a time more than 120 s ahead of the server or more than 48 hours old."""
 	seconds_ahead = (result - now_datetime()).total_seconds()
 	if seconds_ahead > MAX_FUTURE_SECONDS or seconds_ahead < -MAX_PAST_HOURS * 3600:
 		_wrong_clock()

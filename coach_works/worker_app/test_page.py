@@ -4,7 +4,7 @@ import re
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
-from frappe.utils import set_request
+from frappe.utils import get_system_timezone, set_request
 from frappe.website.serve import get_response
 
 from coach_works.setup.roles import sync_permissions, sync_roles
@@ -52,6 +52,9 @@ class TestWorkerPage(ERPNextTestSuite):
 		_html, boot = self.page("Guest")
 		self.assertEqual(boot["role"], "guest")
 		self.assertIsNone(boot["csrf_token"])
+		# the phone types supervisor times on the site's clock
+		self.assertEqual(boot["time_zone"], get_system_timezone())
+		self.assertIsInstance(boot["utc_offset_minutes"], int)
 
 	def test_cw_renders_for_worker(self):
 		user, employee = make_worker("Coach Test Page Worker", ["Coach Worker"])
