@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import frappe
 
+from coach_works.assistant import basis as basis_mod
+
 MAX_RESULT_CHARS = 12000
 MAX_LIMIT = 100
 MAX_CHILD_ROWS = 50
@@ -40,6 +42,29 @@ class Refused(frappe.PermissionError):
 
 	def sentence(self) -> str:
 		return REFUSAL_SENTENCES[self.kind].format(doctype=self.doctype)
+
+
+def start_basis():
+	"""Reset the per-request basis list. Kept on frappe.local, so it cannot outlive a request."""
+	frappe.local.assistant_basis = []
+
+
+def _add_basis(entry: dict):
+	if not hasattr(frappe.local, "assistant_basis"):
+		frappe.local.assistant_basis = []
+	frappe.local.assistant_basis.append(entry)
+
+
+def collect_basis() -> list:
+	"""The basis entries of this request, de-duplicated and capped at 3."""
+	out, seen = [], set()
+	for entry in getattr(frappe.local, "assistant_basis", None) or []:
+		key = json.dumps([entry["doctype"], entry["filters"], entry["open"]], default=str)
+		if key in seen:
+			continue
+		seen.add(key)
+		out.append(entry)
+	return out[:3]
 
 
 @dataclass
@@ -186,9 +211,10 @@ def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 		limit = max(1, min(int(limit or 20), MAX_LIMIT))
 	except (TypeError, ValueError):
 		limit = 20
+	rows_filter = _check_filters(doctype, filters, readable)
 	kwargs = {
 		"fields": fields,
-		"filters": _check_filters(doctype, filters, readable),
+		"filters": rows_filter,
 		"limit_page_length": limit,
 	}
 	if order_by:
@@ -202,6 +228,14 @@ def _find_records(doctype, filters=None, fields=None, order_by=None, limit=20):
 		else:
 			raise ValueError("order_by must be '<readable field> [asc|desc]'")
 	rows = frappe.get_list(doctype, **kwargs)
+	total = len(rows)
+	if len(rows) == limit:
+		# the list was cut: count what this user can see, with the same filters
+		counted = frappe.get_list(
+			doctype, fields=[{"COUNT": "name", "as": "n"}], filters=rows_filter, limit_page_length=0
+		)
+		total = max(total, int(counted[0]["n"])) if counted else total
+	_add_basis(basis_mod.answer_basis(doctype, rows_filter, shown=len(rows), total=total))
 	if left_out:
 		return {"rows": rows, "left_out": left_out}
 	return rows
@@ -237,12 +271,16 @@ def _count_by(doctype, group_by, filters=None, sum_field=None):
 		if not df or df.fieldtype not in NUMERIC_TYPES:
 			raise ValueError(f"Cannot sum {sum_field}")
 		fields.append({"SUM": sum_field, "as": "total"})
+	rows_filter = _check_filters(doctype, filters, readable)
 	rows = frappe.get_list(
 		doctype,
 		fields=fields,
-		filters=_check_filters(doctype, filters, readable),
+		filters=rows_filter,
 		group_by=group_by,
 		limit_page_length=MAX_LIMIT,
+	)
+	_add_basis(
+		basis_mod.answer_basis(doctype, rows_filter, shown=len(rows), total=sum(r["count"] for r in rows))
 	)
 	return sorted(rows, key=lambda r: r["count"], reverse=True)
 

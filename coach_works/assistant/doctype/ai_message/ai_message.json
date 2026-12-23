@@ -7,6 +7,7 @@
   "role",
   "content",
   "links",
+  "basis",
   "tools_used",
   "guarded",
   "draft",
@@ -31,6 +32,12 @@
    "label": "Links"
   },
   {
+   "fieldname": "basis",
+   "fieldtype": "Long Text",
+   "label": "Basis",
+   "read_only": 1
+  },
+  {
    "fieldname": "tools_used",
    "fieldtype": "Small Text",
    "label": "Tools Used"
@@ -53,7 +60,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-20 12:00:00.000000",
+ "modified": "2026-12-23 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Assistant",
  "name": "AI Message",

@@ -217,3 +217,23 @@ class TestAgent(ERPNextTestSuite):
 		self.assertIn(json.dumps(other), prompt)
 		self.assertIn(json.dumps("_Test Company"), prompt)
 		self.assertIn("`company`", prompt)
+
+
+class TestAgentBasis(ERPNextTestSuite):
+	def setUp(self):
+		setup_coach_settings()
+
+	def test_answer_returns_basis(self):
+		responses = [reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")]
+		with patch("coach_works.assistant.agent.providers.chat", side_effect=responses):
+			result = agent.answer("List jobs", [], None)
+		self.assertEqual(len(result["basis"]), 1)
+		self.assertEqual(result["basis"][0]["doctype"], "Coach Job")
+
+	def test_basis_reset_between_requests(self):
+		responses = [reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")]
+		with patch("coach_works.assistant.agent.providers.chat", side_effect=responses):
+			agent.answer("List jobs", [], None)
+		with patch("coach_works.assistant.agent.providers.chat", side_effect=[reply("Hello.")]):
+			result = agent.answer("Hi", [], None)
+		self.assertEqual(result["basis"], [])

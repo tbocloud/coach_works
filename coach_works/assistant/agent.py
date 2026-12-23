@@ -107,6 +107,7 @@ def _out_of_time(started: float) -> bool:
 def answer(question: str, history: list[dict], context: dict | None) -> dict:
 	"""Answer a question as the session user. Provider errors propagate to the caller."""
 	started = monotonic()
+	tools.start_basis()
 	user = frappe.session.user
 	schemas = tools.schemas(user)
 	history = [m for m in (history or []) if m.get("role") in ("user", "assistant") and m.get("content")]
@@ -123,6 +124,7 @@ def answer(question: str, history: list[dict], context: dict | None) -> dict:
 			"tools_used": tools_used,
 			"guarded": guarded,
 			"tokens": tokens,
+			"basis": tools.collect_basis(),
 		}
 
 	result = providers.chat(thread, schemas)
