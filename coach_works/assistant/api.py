@@ -79,6 +79,12 @@ def _owned(name: str):
 	return doc
 
 
+def my_day_chip() -> str:
+	"""The chip label, which is also the question it sends, in the user's desk language."""
+	english, malayalam = messages.TEXTS["my_day_chip"]
+	return malayalam if (frappe.local.lang or "").startswith("ml") else english
+
+
 @frappe.whitelist()
 def status() -> dict:
 	user = frappe.session.user
@@ -88,6 +94,7 @@ def status() -> dict:
 		"allowed": _allowed(user),
 		"configured": bool(providers.get_providers()),
 		"is_manager": _is_manager(user),
+		"my_day_chip": my_day_chip(),
 	}
 
 

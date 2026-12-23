@@ -6,10 +6,10 @@ A Coach Supervisor (money_hidden) gets no money from any skill.
 """
 
 import frappe
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from coach_works import api
-from coach_works.assistant.tools import Tool, money_hidden, register
+from coach_works.assistant.tools import Tool, _count_by, money_hidden, register
 from coach_works.services.estimate import GST_DIVISOR, net_rate
 
 NOT_PERMITTED = {"error": "Not permitted"}
@@ -117,10 +117,9 @@ def _open_jobs_at(workstations: set) -> dict:
 	return out
 
 
-def late_jobs(company: str | None = None) -> dict:
-	if not _can_read("Coach Job"):
-		return NOT_PERMITTED
-	company = company or None
+def _late_rows(company: str | None, today) -> list:
+	"""Open jobs past their promised date, the latest first, as the session user."""
+	_need_read("Coach Job")
 	open_jobs = frappe.get_list(
 		"Coach Job",
 		filters=api.with_company({"status": "Open"}, company),
@@ -130,9 +129,17 @@ def late_jobs(company: str | None = None) -> dict:
 	for job in open_jobs:
 		job.vehicle = job.customer_vehicle
 	companies = {job.name: job.company for job in open_jobs}
-	late = api.late_jobs(open_jobs=open_jobs, today=getdate(nowdate()))
+	late = api.late_jobs(open_jobs=open_jobs, today=today)
 	for row in late:
 		row["company"] = companies.get(row["name"])
+	return late
+
+
+def late_jobs(company: str | None = None) -> dict:
+	if not _can_read("Coach Job"):
+		return NOT_PERMITTED
+	company = company or None
+	late = _late_rows(company, getdate(nowdate()))
 	return {"company": company, "count": len(late), "jobs": late[:MAX_ROWS]}
 
 
@@ -430,6 +437,69 @@ def why_outstanding(invoice: str | None = None, job: str | None = None) -> dict:
 	}
 
 
+MY_DAY_ROWS = 5
+
+
+def _due_in_7_days(company: str | None, today) -> dict:
+	_need_read("Coach Job")
+	jobs = frappe.get_list(
+		"Coach Job",
+		filters=api.with_company(
+			{"status": "Open", "promised_date": ("between", (str(today), str(add_days(today, 7))))}, company
+		),
+		fields=["name", "title", "customer", "stage", "promised_date"],
+		order_by="promised_date asc",
+		limit_page_length=0,
+	)
+	rows = [{**job, "promised_date": str(job.promised_date)} for job in jobs]
+	return {"count": len(rows), "jobs": rows[:MY_DAY_ROWS]}
+
+
+def _by_stage(company: str | None) -> list:
+	_need_read("Coach Job")
+	rows = _count_by("Coach Job", "stage", api.with_company({"status": "Open"}, company))
+	return [{"stage": r["stage"], "count": r["count"]} for r in rows]
+
+
+def _qc_failed_7_days(today) -> dict:
+	_need_read("Quality Inspection")
+	rows = frappe.get_list(
+		"Quality Inspection",
+		filters={"status": "Rejected", "modified": (">=", str(add_days(today, -7)))},
+		fields=["name", "coach_job", "reference_name", "modified"],
+		order_by="modified desc",
+		limit_page_length=0,
+	)
+	rows = [{**r, "modified": str(r.modified)} for r in rows]
+	return {"count": len(rows), "rows": rows[:MY_DAY_ROWS]}
+
+
+def _to_collect(company: str | None, today) -> dict:
+	_need_read("Sales Invoice")
+	rows = api.unpaid_invoices(today=today, company=company)
+	top = sorted(rows, key=lambda r: r["outstanding"], reverse=True)
+	return {"count": len(rows), "rows": top[:MY_DAY_ROWS]}
+
+
+def my_day(company: str | None = None) -> dict:
+	company = company or None
+	today = getdate(nowdate())
+	late = _section(lambda: _late_rows(company, today))
+	if isinstance(late, list):
+		late = {"count": len(late), "jobs": late[:MY_DAY_ROWS]}
+	out = {
+		"date": str(today),
+		"company": company,
+		"late": late,
+		"due_7_days": _section(lambda: _due_in_7_days(company, today)),
+		"by_stage": _section(lambda: _by_stage(company)),
+		"qc_failed_7_days": _section(lambda: _qc_failed_7_days(today)),
+	}
+	if not money_hidden():
+		out["to_collect"] = _section(lambda: _to_collect(company, today))
+	return out
+
+
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
 _COMPANY = {
 	"type": "string",
@@ -494,5 +564,14 @@ register(
 			},
 		},
 		why_outstanding,
+	)
+)
+register(
+	Tool(
+		"my_day",
+		"The user's day on demand: late jobs, deliveries due in 7 days, open jobs by stage, QC failures in "
+		"7 days, and money to collect (not for supervisors).",
+		{"type": "object", "properties": {"company": _COMPANY}},
+		my_day,
 	)
 )

@@ -243,9 +243,10 @@
 		$chips.empty();
 		if (!boot.configured || state.waiting) return;
 		const on_job = state.context && state.context.doctype === "Coach Job";
+		const my_day = boot.my_day_chip || "My day";
 		const list = on_job
 			? ["ഈ ജോബ് എവിടെ എത്തി?", "What is left on this job?"]
-			: ["Late jobs", "ഈ മാസം എത്ര വണ്ടി deliver ചെയ്തു?"];
+			: [my_day, "Late jobs", "ഈ മാസം എത്ര വണ്ടി deliver ചെയ്തു?"];
 		list.forEach((text) => {
 			$('<button class="btn btn-xs btn-default cw-suggestion"></button>')
 				.text(text)

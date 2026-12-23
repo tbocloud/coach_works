@@ -37,7 +37,8 @@ class TestSkills(ERPNextTestSuite):
 	def test_skills_registered(self):
 		names = {s["function"]["name"] for s in tools.schemas()}
 		self.assertTrue(
-			{"job_status", "late_jobs", "deliveries", "balance_to_collect", "template_price"} <= names
+			{"job_status", "late_jobs", "deliveries", "balance_to_collect", "template_price", "my_day"}
+			<= names
 		)
 
 	def test_job_status_steps(self):
@@ -260,6 +261,77 @@ class TestSkills(ERPNextTestSuite):
 		self.assertEqual(
 			next(a for a in listed if a["payment_entry"] == mine.name)["unallocated_amount"], 200
 		)
+
+	def _rejected_inspection(self, job):
+		"""A Quality Inspection with status Rejected, written straight to the table.
+
+		The filter has no docstatus condition, and a draft avoids the readings and reference checks
+		that submitting would need.
+		"""
+		doc = frappe.new_doc("Quality Inspection")
+		doc.update(
+			{
+				"inspection_type": "In Process",
+				"reference_type": "Job Card",
+				"reference_name": "JC-TEST-QC",
+				"item_code": "_Test Item",
+				"sample_size": 1,
+				"inspected_by": "Administrator",
+				"status": "Rejected",
+				"coach_job": job.name,
+			}
+		)
+		doc.set_new_name()
+		doc.db_insert()
+		return doc.name
+
+	def test_my_day_sections(self):
+		before = self.call("my_day")
+		make_coach_job(promised_date=add_days(nowdate(), -1))
+		due = make_coach_job(promised_date=add_days(nowdate(), 3))
+		qi = self._rejected_inspection(due)
+		data = self.call("my_day")
+		self.assertEqual(data["late"]["count"], before["late"]["count"] + 1)
+		self.assertEqual(data["due_7_days"]["count"], before["due_7_days"]["count"] + 1)
+		self.assertEqual(data["qc_failed_7_days"]["count"], before["qc_failed_7_days"]["count"] + 1)
+		self.assertIn(qi, [r["name"] for r in data["qc_failed_7_days"]["rows"]])
+		self.assertEqual(
+			sum(r["count"] for r in data["by_stage"]),
+			frappe.db.count("Coach Job", {"status": "Open"}),
+		)
+		self.assertIn("to_collect", data)
+		self.assertEqual(data["date"], nowdate())
+
+	def test_my_day_degrades_per_section(self):
+		role = "Test Job Only Viewer"
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": "Coach Job",
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": role,
+				"permlevel": 0,
+				"read": 1,
+			}
+		).insert()
+		frappe.clear_cache(doctype="Coach Job")
+		make_coach_job(promised_date=add_days(nowdate(), -1))
+		self.as_user(make_user("ai.jobonly@example.com", [role]))
+		data = self.call("my_day")
+		self.assertEqual(data["qc_failed_7_days"], {"no_access": True})
+		self.assertGreaterEqual(data["late"]["count"], 1)
+		self.assertIn("count", data["due_7_days"])
+		self.assertIsInstance(data["by_stage"], list)
+
+	def test_my_day_no_money_for_supervisor(self):
+		make_coach_job(promised_date=add_days(nowdate(), -1))
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		data = self.call("my_day")
+		self.assertNotIn("to_collect", data)
+		self.assertGreaterEqual(data["late"]["count"], 1)
 
 	def test_section_without_access_degrades(self):
 		role = "Test Invoice Viewer"
