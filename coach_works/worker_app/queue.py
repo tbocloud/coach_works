@@ -51,8 +51,12 @@ def corrected(at: str, phone_now: str) -> datetime:
 
 
 def _check_client_id(client_id: str) -> str:
+	"""A UUID, or a UUID with a ':word' suffix (the photo of a stop uses '<stop id>:photo')."""
 	try:
-		return uuid.UUID(client_id).hex
+		base, sep, suffix = client_id.partition(":")
+		if sep and not (suffix.isascii() and suffix.isalnum()):
+			raise ValueError
+		return uuid.UUID(base).hex + suffix
 	except (ValueError, AttributeError, TypeError):
 		frappe.throw(_("The action id is not valid."))
 

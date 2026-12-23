@@ -1,0 +1,249 @@
+import io
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+import frappe
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe import _
+from frappe.utils import get_datetime, now_datetime
+from PIL import Image
+from werkzeug.test import EnvironBuilder
+
+from coach_works.services.production import get_start_plan, start_work
+from coach_works.setup.roles import sync_permissions, sync_roles
+from coach_works.tests.factory import make_ordered_job, make_user, make_worker, setup_coach_settings
+from coach_works.worker_app import api
+
+STORE = "Stores - _TC"
+MONEY_WORDS = ("rate", "cost", "amount", "price", "hourly")
+
+
+def new_id() -> str:
+	return str(uuid.uuid4())
+
+
+def iso_z(moment: datetime) -> str:
+	"""What a phone's toISOString gives for a UTC moment."""
+	return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def phone_times(minutes_ago: int) -> dict:
+	now = datetime.now(UTC)
+	return {"at": iso_z(now - timedelta(minutes=minutes_ago)), "phone_now": iso_z(now)}
+
+
+def all_keys(value) -> list[str]:
+	if isinstance(value, dict):
+		keys = list(value)
+		for inner in value.values():
+			keys += all_keys(inner)
+		return keys
+	if isinstance(value, list):
+		return [key for inner in value for key in all_keys(inner)]
+	return []
+
+
+def first_card(job) -> str:
+	work_order = start_work(job.name, get_start_plan(job.name), STORE)
+	return frappe.get_all(
+		"Job Card", filters={"work_order": work_order}, pluck="name", order_by="sequence_id asc"
+	)[0]
+
+
+class TestWorkerApi(ERPNextTestSuite):
+	def setUp(self):
+		setup_coach_settings()
+		sync_roles()
+		sync_permissions()
+		self.addCleanup(frappe.set_user, "Administrator")
+		# two jobs' first operations: both at one place, and neither waits for an earlier operation
+		self.job, _estimate, _so = make_ordered_job()
+		self.card_a = first_card(self.job)
+		other_job, _estimate, _so = make_ordered_job()
+		self.card_b = first_card(other_job)
+		self.place = frappe.db.get_value("Job Card", self.card_a, "workstation")
+		self.assertEqual(frappe.db.get_value("Job Card", self.card_b, "workstation"), self.place)
+		self.worker_user, self.worker = make_worker("Coach Test Api Worker", ["Coach Worker"])
+		frappe.db.set_value("Employee", self.worker, "coach_workstation", self.place)
+
+	def start(self, card: str, minutes_ago: int = 0, client_id: str | None = None) -> dict:
+		frappe.set_user(self.worker_user)
+		return api.start(card, client_id or new_id(), **phone_times(minutes_ago))
+
+	def stop(self, card: str, minutes_ago: int = 0, client_id: str | None = None, **details) -> dict:
+		frappe.set_user(self.worker_user)
+		details.setdefault("work_done", "")
+		return api.stop(card, client_id or new_id(), **phone_times(minutes_ago), **details)
+
+	def my_rows(self, card: str) -> list:
+		doc = frappe.get_doc("Job Card", card)
+		return [row for row in doc.time_logs if row.employee == self.worker]
+
+	def set_options(self, card: str, options: str) -> None:
+		operation = frappe.db.get_value("Job Card", card, "operation")
+		frappe.db.set_value("Operation", operation, "work_done_options", options)
+
+	def test_my_cards_lists_place_cards_without_money(self):
+		vehicle = frappe.db.get_value("Coach Job", self.job.name, "customer_vehicle")
+		frappe.db.set_value("Customer Vehicle", vehicle, "registration_no", "KL-11 T 1234")
+		frappe.set_user(self.worker_user)
+		result = json.loads(frappe.as_json(api.my_cards()))
+		self.assertEqual(result["employee"], self.worker)
+		self.assertEqual(result["place"], self.place)
+		cards = {card["job_card"]: card for card in result["cards"]}
+		self.assertIn(self.card_a, cards)
+		self.assertEqual(cards[self.card_a]["vehicle"], "KL-11 T 1234")
+		self.assertEqual(cards[self.card_a]["job"], self.job.name)
+		self.assertIsNone(cards[self.card_a]["running_since"])
+		for key in all_keys(result):
+			for word in MONEY_WORDS:
+				self.assertNotIn(word, key.lower())
+
+	def test_my_cards_puts_running_first_and_hides_completed(self):
+		self.start(self.card_b, minutes_ago=30)
+		frappe.db.set_value("Job Card", self.card_a, "status", "Completed")
+		frappe.set_user(self.worker_user)
+		cards = api.my_cards()["cards"]
+		self.assertEqual(cards[0]["job_card"], self.card_b)
+		self.assertIsNotNone(cards[0]["running_since"])
+		self.assertGreaterEqual(cards[0]["minutes_today"], 0)
+		self.assertNotIn(self.card_a, [card["job_card"] for card in cards])
+
+	def test_start_creates_running_log(self):
+		result = self.start(self.card_a)
+		self.assertEqual(result, {"ok": True, "stopped": None})
+		rows = self.my_rows(self.card_a)
+		self.assertEqual(len(rows), 1)
+		self.assertIsNone(rows[0].to_time)
+		self.assertEqual(rows[0].logged_by, self.worker_user)
+		self.assertEqual(frappe.db.get_value("Job Card", self.card_a, "status"), "Work In Progress")
+		self.assertEqual(api.running_log(self.worker), (self.card_a, rows[0].name))
+
+	def test_start_twice_same_client_id_one_log(self):
+		client_id = new_id()
+		first = self.start(self.card_a, client_id=client_id)
+		second = self.start(self.card_a, client_id=client_id)
+		self.assertEqual(first, second)
+		self.assertEqual(len(self.my_rows(self.card_a)), 1)
+
+	def test_start_other_card_closes_running(self):
+		self.start(self.card_a, minutes_ago=60)
+		result = self.start(self.card_b, minutes_ago=30)
+		self.assertEqual(result, {"ok": True, "stopped": self.card_a})
+		(row_a,) = self.my_rows(self.card_a)
+		(row_b,) = self.my_rows(self.card_b)
+		self.assertIsNotNone(row_a.to_time)
+		self.assertEqual(get_datetime(row_a.to_time), get_datetime(row_b.from_time))
+		self.assertIsNone(row_b.to_time)
+		self.assertEqual(api.running_log(self.worker), (self.card_b, row_b.name))
+
+	def test_running_log_started_by_supervisor_is_closed(self):
+		supervisor_user, _supervisor = make_worker("Coach Test Api Boss", ["Coach Supervisor"])
+		frappe.db.set_value("Employee", self.worker, "supervisor_may_log", 1)
+		frappe.set_user(supervisor_user)
+		doc = frappe.get_doc("Job Card", self.card_a)
+		doc.append(
+			"time_logs",
+			{
+				"employee": self.worker,
+				"from_time": now_datetime() - timedelta(minutes=60),
+				"completed_qty": 0,
+			},
+		)
+		doc.save()
+		result = self.start(self.card_b, minutes_ago=30)
+		self.assertEqual(result, {"ok": True, "stopped": self.card_a})
+		(row_a,) = self.my_rows(self.card_a)
+		self.assertEqual(row_a.logged_by, supervisor_user)
+		(row_b,) = self.my_rows(self.card_b)
+		self.assertEqual(get_datetime(row_a.to_time), get_datetime(row_b.from_time))
+
+	def test_stop_sets_details(self):
+		self.set_options(self.card_a, "Cutting\nWelding")
+		self.start(self.card_a, minutes_ago=60)
+		result = self.stop(self.card_a, minutes_ago=10, work_done="Welding", remark="Left side done")
+		(row,) = self.my_rows(self.card_a)
+		self.assertEqual(result, {"ok": True, "log": row.name})
+		self.assertIsNotNone(row.to_time)
+		self.assertGreater(get_datetime(row.to_time), get_datetime(row.from_time))
+		self.assertEqual(row.work_done, "Welding")
+		self.assertEqual(row.remarks, "Left side done")
+		self.assertIsNone(api.running_log(self.worker))
+
+	def test_stop_without_running_refused(self):
+		result = self.stop(self.card_a, work_done="Welding")
+		self.assertFalse(result["ok"])
+		self.assertTrue(result["refused"])
+		self.assertEqual(result["reason"], _("This job was already stopped."))
+		self.assertEqual(self.my_rows(self.card_a), [])
+
+	def test_stop_after_closed_elsewhere_refused(self):
+		self.start(self.card_a, minutes_ago=60)
+		self.start(self.card_b, minutes_ago=30)
+		result = self.stop(self.card_a, minutes_ago=10)
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("This job was already stopped."))
+		self.assertEqual(len(self.my_rows(self.card_a)), 1)
+
+	def test_stop_bad_work_done_refused(self):
+		self.set_options(self.card_a, "Cutting\nWelding")
+		self.start(self.card_a, minutes_ago=60)
+		client_id = new_id()
+		result = self.stop(self.card_a, minutes_ago=10, client_id=client_id, work_done="Dancing")
+		self.assertFalse(result["ok"])
+		self.assertTrue(result["refused"])
+		self.assertIn("Cutting, Welding", result["reason"])
+		self.assertEqual(frappe.db.get_value("Worker App Action", client_id, "status"), "refused")
+		(row,) = self.my_rows(self.card_a)
+		self.assertIsNone(row.to_time)
+
+	def test_attach_photo_sets_row_photo(self):
+		self.start(self.card_a, minutes_ago=60)
+		stop_id = new_id()
+		stopped = self.stop(self.card_a, minutes_ago=10, client_id=stop_id)
+		buffer = io.BytesIO()
+		Image.new("RGB", (4, 4), "red").save(buffer, "PNG")
+		request = EnvironBuilder(
+			method="POST", data={"file": (io.BytesIO(buffer.getvalue()), "photo.png", "image/png")}
+		).get_request()
+		with patch.object(frappe.local, "request", request, create=True):
+			result = api.attach_photo(stop_id)
+			again = api.attach_photo(stop_id)
+		self.assertTrue(result["ok"], result)
+		self.assertEqual(result, again)
+		(row,) = self.my_rows(self.card_a)
+		self.assertEqual(row.name, stopped["log"])
+		self.assertTrue(row.photo.startswith("/private/files/"))
+		self.assertEqual(result["photo"], row.photo)
+		files = frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": "Job Card", "attached_to_name": self.card_a},
+			fields=["is_private", "file_url"],
+		)
+		self.assertEqual([(f.is_private, f.file_url) for f in files], [(1, row.photo)])
+
+	def test_attach_photo_refuses_a_file_that_is_not_an_image(self):
+		self.start(self.card_a, minutes_ago=60)
+		stop_id = new_id()
+		self.stop(self.card_a, minutes_ago=10, client_id=stop_id)
+		request = EnvironBuilder(
+			method="POST", data={"file": (io.BytesIO(b"not an image"), "photo.png", "image/png")}
+		).get_request()
+		with patch.object(frappe.local, "request", request, create=True):
+			result = api.attach_photo(stop_id)
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("Only a photo can be added."))
+
+	def test_non_app_user_refused(self):
+		outsider = make_user("coach.test.api.outsider@example.com", ["Accounts User"])
+		frappe.set_user(outsider)
+		with self.assertRaises(frappe.PermissionError):
+			api.my_cards()
+		with self.assertRaises(frappe.PermissionError):
+			api.start(self.card_a, new_id(), **phone_times(0))
+		with self.assertRaises(frappe.PermissionError):
+			api.stop(self.card_a, new_id(), **phone_times(0), work_done="")
+		with self.assertRaises(frappe.PermissionError):
+			api.attach_photo(new_id())

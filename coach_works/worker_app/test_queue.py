@@ -167,6 +167,17 @@ class TestOnce(ERPNextTestSuite):
 			with self.assertRaises(frappe.ValidationError):
 				queue.once(bad, "start", None, lambda: {})
 
+	def test_once_takes_a_suffixed_id(self):
+		frappe.set_user(self.user)
+		client_id = f"{new_id()}:photo"
+		calls = []
+		queue.once(client_id, "photo", None, lambda: calls.append(1) or {})
+		queue.once(client_id, "photo", None, lambda: calls.append(1) or {})
+		self.assertEqual(calls, [1])
+		for bad in (f"{new_id()}:", f"{new_id()}:a b", f"{new_id()}:ഫോട്ടോ"):
+			with self.assertRaises(frappe.ValidationError):
+				queue.once(bad, "photo", None, lambda: {})
+
 	def test_delete_old_actions(self):
 		frappe.set_user(self.user)
 		old_id, new_id_ = new_id(), new_id()
