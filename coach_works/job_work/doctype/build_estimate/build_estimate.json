@@ -279,6 +279,5 @@
  "sort_order": "DESC",
  "states": [],
  "title_field": "coach_job",
- "track_changes": 1,
- "show_in_global_search": 1
+ "track_changes": 1
 }

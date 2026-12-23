@@ -255,11 +255,14 @@ def template_price(template: str) -> dict:
 	}
 
 
-def _section(read):
-	"""One part of an answer, read as the user: `{"no_access": True}` when they may not read it."""
+def _section(read, extra=()):
+	"""One part of an answer, read as the user: `{"no_access": True}` when they may not read it.
+
+	`extra` names more exceptions that also mean "may not read it" for this section.
+	"""
 	try:
 		return read()
-	except frappe.PermissionError:
+	except (frappe.PermissionError, *extra):
 		frappe.clear_messages()
 		return {"no_access": True}
 
@@ -465,7 +468,7 @@ def _qc_failed_7_days(today) -> dict:
 	_need_read("Quality Inspection")
 	rows = frappe.get_list(
 		"Quality Inspection",
-		filters={"status": "Rejected", "modified": (">=", str(add_days(today, -7)))},
+		filters={"status": "Rejected", "docstatus": ("!=", 2), "modified": (">=", str(add_days(today, -7)))},
 		fields=["name", "coach_job", "reference_name", "modified"],
 		order_by="modified desc",
 		limit_page_length=0,
@@ -492,7 +495,7 @@ def my_day(company: str | None = None) -> dict:
 		"company": company,
 		"late": late,
 		"due_7_days": _section(lambda: _due_in_7_days(company, today)),
-		"by_stage": _section(lambda: _by_stage(company)),
+		"by_stage": _section(lambda: _by_stage(company), extra=(ValueError,)),
 		"qc_failed_7_days": _section(lambda: _qc_failed_7_days(today)),
 	}
 	if not money_hidden():

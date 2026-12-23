@@ -392,7 +392,16 @@ def _snippet_allowed(doctype, readable) -> bool:
 	"""The index text holds every in_global_search field, so show it only if the user reads them all."""
 	try:
 		meta = frappe.get_meta(doctype)
-		return all(df.fieldname in readable for df in meta.fields if getattr(df, "in_global_search", 0))
+		if not all(df.fieldname in readable for df in meta.fields if getattr(df, "in_global_search", 0)):
+			return False
+		for table in meta.get_table_fields():
+			child_meta = frappe.get_meta(table.options)
+			child_fields = [df.fieldname for df in child_meta.fields if getattr(df, "in_global_search", 0)]
+			if child_fields:
+				child_readable = _readable_fields(table.options, parenttype=doctype)
+				if not all(name in child_readable for name in child_fields):
+					return False
+		return True
 	except Exception:
 		return False
 
@@ -405,6 +414,8 @@ def _global_search(text, doctype=None, limit=MAX_RESULTS):
 		raise ValueError("Type at least 2 characters.")
 	if doctype and (doctype in SEARCH_SKIP or doctype in BLOCKED_DOCTYPES):
 		raise Refused("blocked", doctype)
+	if doctype:
+		_check_read(doctype)
 	try:
 		want = max(1, min(int(limit or MAX_RESULTS), MAX_RESULTS))
 	except (TypeError, ValueError):
@@ -432,7 +443,9 @@ def _global_search(text, doctype=None, limit=MAX_RESULTS):
 	return {
 		"text": query,
 		"results": results,
-		"note": None if results else "Nothing found. Try one distinctive word.",
+		"note": None
+		if results
+		else "Nothing found. Try one distinctive word. Records added in the last few minutes may not show yet.",
 	}
 
 

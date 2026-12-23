@@ -173,6 +173,5 @@
  "quick_entry": 0,
  "sort_field": "modified",
  "sort_order": "DESC",
- "search_fields": "vehicle_type,chassis_model",
- "show_in_global_search": 1
+ "search_fields": "vehicle_type,chassis_model"
 }

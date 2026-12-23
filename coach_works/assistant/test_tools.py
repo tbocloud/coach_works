@@ -337,6 +337,36 @@ class TestGlobalSearch(ERPNextTestSuite):
 		self.assertNotIn("snippet", row)
 		self.assertEqual(row["title"], row["name"])
 
+	def test_global_search_doctype_needs_read(self):
+		self.as_user(make_user("ai.nodoc@example.com", ["Desk User"]))
+		self.assertEqual(
+			self.call(text="anything", doctype="Customer Vehicle"),
+			{"error": "You cannot see Customer Vehicle records."},
+		)
+
+	def test_nothing_found_note_mentions_index_delay(self):
+		with patch("frappe.utils.global_search.search", return_value=[]):
+			note = self.call(text="zzzz")["note"]
+		self.assertIn("Nothing found.", note)
+		self.assertIn("few minutes", note)
+
+	def test_snippet_needs_child_search_fields_readable(self):
+		parent = frappe._dict(
+			fields=[frappe._dict(fieldname="a", in_global_search=1)],
+			get_table_fields=lambda: [frappe._dict(fieldname="items", options="Child")],
+		)
+		child = frappe._dict(fields=[frappe._dict(fieldname="secret", in_global_search=1)])
+		metas = {"Parent": parent, "Child": child}
+		readable = {"a": 1}
+		with (
+			patch.object(frappe, "get_meta", side_effect=lambda dt: metas[dt]),
+			patch.object(tools, "_readable_fields", return_value={"secret": 1}) as child_read,
+		):
+			self.assertTrue(tools._snippet_allowed("Parent", readable))
+			child_read.return_value = {"name": 1}
+			self.assertFalse(tools._snippet_allowed("Parent", readable))
+			child_read.assert_called_with("Child", parenttype="Parent")
+
 	def test_masters_are_promoted_before_cut(self):
 		hits = [
 			{"doctype": "Item", "name": "I-1", "content": "x"},
@@ -371,3 +401,25 @@ class TestGlobalSearchIndex(ERPNextTestSuite):
 		self.assertIn("Customer", rows)
 		for dt in install.SEARCH_DOCTYPES:
 			self.assertEqual(rows.count(dt), 1, dt)
+
+	def test_rebuild_survives_a_row_naming_a_deleted_doctype(self):
+		from coach_works import install
+
+		settings = frappe.get_single("Global Search Settings")
+		settings.allowed_in_global_search = [
+			r for r in settings.allowed_in_global_search if r.document_type not in install.SEARCH_DOCTYPES
+		]
+		settings.save()
+		bogus = frappe.get_doc(
+			{
+				"doctype": "Global Search DocType",
+				"parent": "Global Search Settings",
+				"parenttype": "Global Search Settings",
+				"parentfield": "allowed_in_global_search",
+				"document_type": "Coach Works Gone DocType",
+				"idx": 99,
+			}
+		)
+		bogus.db_insert()
+		frappe.clear_document_cache("Global Search Settings")
+		install.rebuild_global_search()

@@ -29,6 +29,11 @@ class TestBasis(ERPNextTestSuite):
 		self.assertIsNone(out["open"])
 		self.assertIsNone(basis.list_url("Sales Invoice", [["Sales Invoice", "status", "weird", "X"]]))
 
+	def test_no_open_link_for_equals_none(self):
+		rows = [["Sales Invoice", "status", "=", None]]
+		self.assertIsNone(basis.list_url("Sales Invoice", rows))
+		self.assertIsNone(basis.answer_basis("Sales Invoice", rows, shown=1, total=1)["open"])
+
 	def test_total_counted_as_user_when_list_is_cut(self):
 		other = make_company("_Test AI Basis Co", "_TAB")
 		for _ in range(2):

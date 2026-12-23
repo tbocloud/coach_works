@@ -262,7 +262,7 @@ class TestSkills(ERPNextTestSuite):
 			next(a for a in listed if a["payment_entry"] == mine.name)["unallocated_amount"], 200
 		)
 
-	def _rejected_inspection(self, job):
+	def _rejected_inspection(self, job, docstatus=0):
 		"""A Quality Inspection with status Rejected, written straight to the table.
 
 		The filter has no docstatus condition, and a draft avoids the readings and reference checks
@@ -279,6 +279,7 @@ class TestSkills(ERPNextTestSuite):
 				"inspected_by": "Administrator",
 				"status": "Rejected",
 				"coach_job": job.name,
+				"docstatus": docstatus,
 			}
 		)
 		doc.set_new_name()
@@ -301,6 +302,22 @@ class TestSkills(ERPNextTestSuite):
 		)
 		self.assertIn("to_collect", data)
 		self.assertEqual(data["date"], nowdate())
+
+	def test_my_day_ignores_cancelled_inspections(self):
+		before = self.call("my_day")["qc_failed_7_days"]["count"]
+		job = make_coach_job(promised_date=add_days(nowdate(), 3))
+		cancelled = self._rejected_inspection(job, docstatus=2)
+		data = self.call("my_day")["qc_failed_7_days"]
+		self.assertEqual(data["count"], before)
+		self.assertNotIn(cancelled, [r["name"] for r in data["rows"]])
+
+	def test_my_day_by_stage_degrades_on_unreadable_field(self):
+		from coach_works.assistant.skills import coach_works as skill
+
+		with patch.object(skill, "_count_by", side_effect=ValueError("Cannot group by stage")):
+			data = self.call("my_day")
+		self.assertEqual(data["by_stage"], {"no_access": True})
+		self.assertIn("count", data["late"])
 
 	def test_my_day_degrades_per_section(self):
 		role = "Test Job Only Viewer"

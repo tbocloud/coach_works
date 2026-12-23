@@ -67,6 +67,16 @@ def _links_from(tool: str, arguments, text: str) -> list:
 						"label": _label(hit, hit["name"]),
 					}
 				)
+	elif tool == "my_day" and isinstance(data, dict):
+		picks = (("late", "jobs", JOB_DOCTYPE), ("due_7_days", "jobs", JOB_DOCTYPE))
+		picks += (("qc_failed_7_days", "rows", "Quality Inspection"),)
+		for key, rows_key, doctype in picks:
+			section = data.get(key)
+			for row in (section.get(rows_key) if isinstance(section, dict) else None) or []:
+				if isinstance(row, dict) and row.get("name"):
+					links.append(
+						{"doctype": doctype, "name": str(row["name"]), "label": _label(row, row["name"])}
+					)
 	elif tool in DOCTYPE_TOOLS:
 		doctype = arguments.get("doctype") if isinstance(arguments, dict) else None
 		if not doctype:

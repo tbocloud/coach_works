@@ -196,6 +196,21 @@ class TestAgent(ERPNextTestSuite):
 			[("Customer Vehicle", "CV-1"), ("Customer", "Acme")],
 		)
 
+	def test_my_day_links_jobs_and_inspections(self):
+		data = {
+			"late": {"count": 1, "jobs": [{"name": "CJ-1", "title": "Late bus"}]},
+			"due_7_days": {"count": 1, "jobs": [{"name": "CJ-2"}]},
+			"by_stage": [{"stage": "Paint", "count": 3}],
+			"qc_failed_7_days": {"count": 1, "rows": [{"name": "QI-1"}]},
+		}
+		result, _chat = self.run_agent(
+			[reply(calls=[("my_day", {})]), reply("Done.")], tool_result=json.dumps(data)
+		)
+		self.assertEqual(
+			[(l["doctype"], l["name"]) for l in result["links"]],
+			[("Coach Job", "CJ-1"), ("Coach Job", "CJ-2"), ("Quality Inspection", "QI-1")],
+		)
+
 	def test_links_capped_and_deduplicated(self):
 		rows = [{"name": f"CJ-{i}"} for i in (1, 1, 2, 3, 3, 4, 5, 6, 7)]
 		result, _chat = self.run_agent(

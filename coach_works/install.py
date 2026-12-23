@@ -83,14 +83,21 @@ def rebuild_global_search():
 	"""Index existing records of the searchable DocTypes once: only where __global_search has no row for it."""
 	from frappe.utils.global_search import rebuild_for_doctype
 
-	sync_global_search_settings()
+	try:
+		sync_global_search_settings()
+	except Exception:
+		# a stale row naming a deleted DocType must not stop bench migrate
+		frappe.log_error(title="Coach Works global search settings")
 	table = frappe.qb.Table("__global_search")
 	for doctype in SEARCH_DOCTYPES:
-		if not frappe.db.exists("DocType", doctype):
-			continue
-		indexed = frappe.qb.from_(table).select(table.name).where(table.doctype == doctype).limit(1).run()
-		if not indexed:
-			rebuild_for_doctype(doctype)
+		try:
+			if not frappe.db.exists("DocType", doctype):
+				continue
+			indexed = frappe.qb.from_(table).select(table.name).where(table.doctype == doctype).limit(1).run()
+			if not indexed:
+				rebuild_for_doctype(doctype)
+		except Exception:
+			frappe.log_error(title="Coach Works global search settings")
 
 
 def sync_global_search_settings():

@@ -50,6 +50,8 @@ def list_url(doctype: str, rows) -> str | None:
 		if dt != doctype or not isinstance(field, str):
 			return None
 		if op == "=":
+			if value is None:
+				return None
 			params[field] = value
 		elif op in URL_OPERATORS:
 			params[field] = json.dumps([op, value], default=str)

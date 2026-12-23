@@ -152,6 +152,5 @@
  "search_fields": "title,customer,chassis_no",
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": [],
- "show_in_global_search": 1
+ "states": []
 }
