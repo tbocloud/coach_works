@@ -99,7 +99,7 @@ def _find_employee(phone10: str) -> dict | None:
 	return None
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep: guest login is the purpose
 def login(phone: str, pin: str) -> dict:
 	"""Log a worker or supervisor in with phone number and 4-digit PIN."""
 	phone10 = last10(phone)
@@ -122,7 +122,8 @@ def login(phone: str, pin: str) -> dict:
 		_bump(_ip_key(ip), SHORT_WINDOW)
 		if employee and _bump(_day_key(phone10), DAY_WINDOW) >= DAY_LIMIT:
 			frappe.db.set_value("Employee", employee.name, "app_pin_locked", 1)
-			frappe.db.commit()
+			# the throw below rolls the request back; the lock must survive it
+			frappe.db.commit()  # nosemgrep
 		frappe.throw(_("Wrong phone number or PIN."), frappe.AuthenticationError)
 
 	role = app_role(employee.user_id)
