@@ -101,6 +101,7 @@ class TestWorkerPage(ERPNextTestSuite):
 		self.assertIn("javascript", response.mimetype)
 		script = response.get_data(as_text=True)
 		self.assertNotIn("{{", script)
-		self.assertIn("cw-shell-" + frappe.utils.get_build_version(), script)
+		# the cache name changes with every build
+		self.assertIn(f'CACHE_PREFIX + "{frappe.utils.get_build_version()}"', script)
 		# answers of the API are never kept by the service worker
 		self.assertIn('url.pathname.startsWith("/api/")) return;', script)
