@@ -37,6 +37,15 @@ def _supervisor() -> tuple[str, str]:
 	return user, employee
 
 
+def scope_filters(employee: str) -> dict:
+	"""The Job Card filters of this supervisor's scope: open (docstatus 0) cards of their company,
+	and for anyone but a manager only the cards of their own jobs."""
+	filters = {"docstatus": 0, "company": frappe.db.get_value("Employee", employee, "company")}
+	if not set(frappe.get_roles(frappe.session.user)) & ALL_CARDS_ROLES:
+		filters["coach_supervisor"] = employee
+	return filters
+
+
 def _names(employees) -> dict:
 	"""employee -> employee_name."""
 	employees = list({employee for employee in employees if employee})
@@ -72,11 +81,9 @@ def supervisor_cards() -> dict:
 	"""The open cards of the supervisor's jobs by place, who is on them, the workers the supervisor
 	may log for, and the workers' refused actions of the last 7 days on these cards. Only the cards
 	and workers of the supervisor's own company (their Employee's company) are listed."""
-	user, employee = _supervisor()
+	_user, employee = _supervisor()
 	company = frappe.db.get_value("Employee", employee, "company")
-	filters = {"docstatus": 0, "status": ["not in", CLOSED_STATUSES], "company": company}
-	if not set(frappe.get_roles(user)) & ALL_CARDS_ROLES:
-		filters["coach_supervisor"] = employee
+	filters = {**scope_filters(employee), "status": ["not in", CLOSED_STATUSES]}
 	cards = frappe.get_list(
 		"Job Card",
 		filters=filters,

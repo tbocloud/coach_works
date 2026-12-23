@@ -34,6 +34,9 @@ CARD_FIELDS = [
 	"sequence_id",
 	"track_semi_finished_goods",
 	"is_corrective_job_card",
+	"is_subcontracted",
+	"skip_material_transfer",
+	"transferred_qty",
 ]
 
 
@@ -261,6 +264,9 @@ def card_view(
 		"minutes_today": int(seconds // 60),
 		"work_done_options": options[operation],
 		"blocked_by": blocked_by(card, orders),
+		"is_subcontracted": cint(card.get("is_subcontracted")),
+		"skip_material_transfer": cint(card.get("skip_material_transfer")),
+		"materials_issued": flt(card.get("transferred_qty")) > 0,
 	}
 
 
