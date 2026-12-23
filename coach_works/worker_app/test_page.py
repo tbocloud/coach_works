@@ -1,0 +1,106 @@
+import json
+import os
+import re
+
+import frappe
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import set_request
+from frappe.website.serve import get_response
+
+from coach_works.setup.roles import sync_permissions, sync_roles
+from coach_works.tests.factory import make_worker, setup_coach_settings
+
+BUNDLE_JS = re.compile(r'<script[^>]+src="[^"]*cw\.bundle\.[\w.]*js"')
+BUNDLE_CSS = re.compile(r'<link[^>]+href="[^"]*cw\.bundle\.[\w.]*css"')
+BOOT = re.compile(r'<script type="application/json" id="cwp-boot">(.*?)</script>', re.S)
+
+
+class TestWorkerPage(ERPNextTestSuite):
+	def setUp(self):
+		setup_coach_settings()
+		sync_roles()
+		sync_permissions()
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.addCleanup(setattr, frappe.local, "request", getattr(frappe.local, "request", None))
+		session = frappe.local.session
+		self.addCleanup(setattr, session, "data", session.get("data"))
+		self.addCleanup(setattr, frappe.local, "flags", frappe.local.flags)
+		frappe.local.flags = frappe._dict(frappe.local.flags)
+
+	def get(self, path: str, user: str):
+		frappe.set_user(user)
+		# a fresh session record, as a real request has
+		frappe.local.session.data = frappe._dict()
+		set_request(method="GET", path=path)
+		return get_response(path)
+
+	def page(self, user: str) -> tuple[str, dict]:
+		response = self.get("/cw", user)
+		self.assertEqual(response.status_code, 200)
+		html = response.get_data(as_text=True)
+		self.assertRegex(html, BUNDLE_JS)
+		self.assertRegex(html, BUNDLE_CSS)
+		self.assertIn('href="/cw-manifest.json"', html)
+		# the shell is plain: no desk bundles
+		self.assertNotIn("desk.bundle", html)
+		boot = BOOT.search(html)
+		self.assertTrue(boot, "the page carries its boot data")
+		return html, json.loads(boot.group(1))
+
+	def test_cw_renders_login_for_guest(self):
+		_html, boot = self.page("Guest")
+		self.assertEqual(boot["role"], "guest")
+		self.assertIsNone(boot["csrf_token"])
+
+	def test_cw_renders_for_worker(self):
+		user, employee = make_worker("Coach Test Page Worker", ["Coach Worker"])
+		_html, boot = self.page(user)
+		self.assertEqual(boot["role"], "worker")
+		self.assertEqual(boot["user"], user)
+		self.assertTrue(boot["csrf_token"])
+		self.assertEqual(boot["csrf_token"], frappe.local.session.data.csrf_token)
+		self.assertEqual(boot["employee_name"], frappe.db.get_value("Employee", employee, "employee_name"))
+
+	def test_cw_renders_for_supervisor(self):
+		user, _employee = make_worker("Coach Test Page Boss", ["Coach Supervisor"])
+		_html, boot = self.page(user)
+		self.assertEqual(boot["role"], "supervisor")
+
+	def test_cw_tells_other_users_it_is_for_workshop_staff(self):
+		user, _employee = make_worker("Coach Test Page Office", ["Coach Office"])
+		_html, boot = self.page(user)
+		self.assertEqual(boot["role"], "none")
+		self.assertIsNone(boot["employee_name"])
+
+	def test_boot_data_cannot_break_out_of_its_script_tag(self):
+		user, employee = make_worker("Coach Test Page Quote", ["Coach Worker"])
+		frappe.db.set_value("Employee", employee, "first_name", "</script><b>x")
+		frappe.db.set_value("Employee", employee, "employee_name", "</script><b>x")
+		html, boot = self.page(user)
+		self.assertEqual(boot["employee_name"], "</script><b>x")
+		self.assertNotIn("</script><b>x", html)
+
+	def test_manifest_served(self):
+		response = self.get("/cw-manifest.json", "Guest")
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.mimetype, "application/json")
+		manifest = json.loads(response.get_data(as_text=True))
+		self.assertEqual(manifest["start_url"], "/cw")
+		self.assertEqual(manifest["scope"], "/cw")
+		self.assertEqual(manifest["display"], "standalone")
+		self.assertEqual(manifest["name"], "Coach Works")
+		self.assertEqual(manifest["short_name"], "CW")
+		self.assertEqual({icon["sizes"] for icon in manifest["icons"]}, {"192x192", "512x512"})
+		for icon in manifest["icons"]:
+			path = icon["src"].removeprefix("/assets/coach_works/")
+			self.assertTrue(os.path.isfile(frappe.get_app_path("coach_works", "public", path)), icon["src"])
+
+	def test_service_worker_served(self):
+		response = self.get("/cw-sw.js", "Guest")
+		self.assertEqual(response.status_code, 200)
+		self.assertIn("javascript", response.mimetype)
+		script = response.get_data(as_text=True)
+		self.assertNotIn("{{", script)
+		self.assertIn("cw-shell-" + frappe.utils.get_build_version(), script)
+		# answers of the API are never kept by the service worker
+		self.assertIn('url.pathname.startsWith("/api/")) return;', script)

@@ -1,0 +1,994 @@
+// The screens of the phone page: login, the worker's cards, and the supervisor's cards by place.
+// Server and user text is only ever put on the page as text (h() makes text nodes), never as HTML.
+import { LANGS, getLang, setLang, t } from "./strings";
+import * as store from "./store";
+import * as queue from "./queue";
+import { resizePhoto } from "./photo";
+
+const TICK_MS = 10 * 1000;
+const FUTURE_SLACK_MS = 60 * 1000;
+const REMARK_MAX = 140;
+
+const state = {
+	boot: {},
+	role: "guest",
+	root: null,
+	data: null,
+	fromCache: false,
+	loadError: null,
+	rows: [],
+	needLogin: false,
+	loginDrawn: false,
+};
+
+// ---------- small helpers ----------
+
+// h("div", {class: "x", onclick: fn}, "text", child): an element; strings become text nodes
+export function h(tag, props, ...children) {
+	const el = document.createElement(tag);
+	for (const [key, value] of Object.entries(props || {})) {
+		if (value === null || value === undefined || value === false) continue;
+		if (key === "class") el.className = value;
+		else if (key.startsWith("on") && typeof value === "function") {
+			el.addEventListener(key.slice(2), value);
+		} else if (key === "value") el.value = value;
+		else el.setAttribute(key, value === true ? "" : String(value));
+	}
+	append(el, children);
+	return el;
+}
+
+function append(el, children) {
+	for (const child of children.flat(Infinity)) {
+		if (child === null || child === undefined || child === false) continue;
+		el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+	}
+}
+
+// "2026-12-23 10:05:00(.123)" from the server: a time on the phone's own clock face
+export function parseServerTime(text) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(text || "");
+	if (!m) return null;
+	return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
+}
+
+export function formatDuration(ms) {
+	const minutes = Math.max(0, Math.floor(ms / 60000));
+	return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+function locale() {
+	return getLang() === "ml" ? "ml-IN" : "en-IN";
+}
+
+function clock(ms) {
+	if (ms === null || ms === undefined) return "";
+	return new Date(ms).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
+}
+
+function cardLabel(card) {
+	const name = card.vehicle || card.job || card.job_card;
+	return card.operation ? `${name} · ${card.operation}` : name;
+}
+
+function actionName(method) {
+	return (
+		{
+			start: t("action_start"),
+			stop: t("action_stop"),
+			log_for: t("action_log"),
+			attach_photo: t("action_photo"),
+		}[method] || method
+	);
+}
+
+// ---------- sheets (bottom dialogs) ----------
+
+function openSheet(title) {
+	const body = h("div", { class: "cwp-sheet-body" });
+	const sheet = h(
+		"div",
+		{ class: "cwp-sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+		h("h2", { class: "cwp-sheet-title" }, title),
+		body
+	);
+	const overlay = h("div", { class: "cwp-overlay" }, sheet);
+	document.body.append(overlay);
+	document.body.classList.add("cwp-locked");
+	const close = () => {
+		overlay.remove();
+		if (!document.querySelector(".cwp-overlay")) document.body.classList.remove("cwp-locked");
+	};
+	return { body, close };
+}
+
+function infoSheet(text) {
+	const { body, close } = openSheet(text);
+	append(body, [
+		h(
+			"div",
+			{ class: "cwp-actions" },
+			h(
+				"button",
+				{ type: "button", class: "cwp-btn cwp-btn-primary", onclick: close },
+				t("close")
+			)
+		),
+	]);
+}
+
+function confirmSheet(title, detail) {
+	return new Promise((resolve) => {
+		const { body, close } = openSheet(title);
+		const done = (answer) => {
+			close();
+			resolve(answer);
+		};
+		append(body, [
+			detail ? h("p", { class: "cwp-sheet-text" }, detail) : null,
+			h(
+				"div",
+				{ class: "cwp-actions" },
+				h(
+					"button",
+					{
+						type: "button",
+						class: "cwp-btn cwp-btn-primary",
+						onclick: () => done(true),
+					},
+					t("yes")
+				),
+				h(
+					"button",
+					{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: () => done(false) },
+					t("no")
+				)
+			),
+		]);
+	});
+}
+
+// Big radio buttons for "what did you do"; calls onPick(value)
+function choiceList(name, options, onPick) {
+	return h(
+		"div",
+		{ class: "cwp-choices", role: "radiogroup" },
+		options.map((option) =>
+			h(
+				"label",
+				{ class: "cwp-choice" },
+				h("input", {
+					type: "radio",
+					name,
+					value: option,
+					onchange: (event) => onPick(event.target.value),
+				}),
+				h("span", null, option)
+			)
+		)
+	);
+}
+
+// ---------- data ----------
+
+function listMethod() {
+	return state.role === "supervisor" ? "supervisor_cards" : "my_cards";
+}
+
+async function refreshRows() {
+	try {
+		state.rows = await queue.items();
+	} catch (e) {
+		state.rows = [];
+	}
+	render();
+}
+
+async function loadCached() {
+	try {
+		const cached = await store.cacheGet(listMethod());
+		if (cached && !state.data) {
+			state.data = cached.data;
+			state.fromCache = true;
+		}
+	} catch (e) {
+		// no cache yet
+	}
+}
+
+async function load() {
+	const startedAt = Date.now();
+	try {
+		const data = await queue.call(listMethod());
+		state.data = data || {};
+		state.fromCache = false;
+		state.loadError = null;
+		queue.forgetSentBefore(startedAt);
+		store.cacheSet(listMethod(), { data: state.data, at: Date.now() }).catch(() => null);
+	} catch (error) {
+		if (error.kind === "auth") state.needLogin = true;
+		else if (error.kind === "network") state.fromCache = Boolean(state.data);
+		else state.loadError = error.message || t("load_failed");
+	}
+	render();
+}
+
+// The cards as the phone believes them now: the server list with the actions not yet in it
+function workerCards() {
+	const offset = queue.serverNow() - Date.now();
+	const cards = ((state.data && state.data.cards) || []).map((card) => ({
+		...card,
+		since: card.running_since ? parseServerTime(card.running_since) : null,
+		pending: false,
+	}));
+	const byName = new Map(cards.map((card) => [card.job_card, card]));
+	const close = (card, when, pending) => {
+		card.minutes_today += Math.max(0, Math.floor((when - card.since) / 60000));
+		card.since = null;
+		card.pending = card.pending || pending;
+	};
+	const rows = [
+		...queue.sent(),
+		...state.rows.filter((row) => row.status === "waiting" && row.method !== "attach_photo"),
+	].sort((a, b) => a.seq - b.seq);
+	for (const row of rows) {
+		const card = byName.get(row.args.job_card);
+		const when = Date.parse(row.args.at) + offset;
+		const pending = row.status === "waiting";
+		if (row.method === "start") {
+			for (const other of cards) {
+				if (other.since && other !== card) close(other, when, pending);
+			}
+			if (card) {
+				if (!card.since) card.since = when;
+				card.pending = card.pending || pending;
+			}
+		} else if (row.method === "stop" && card) {
+			if (card.since) close(card, when, pending);
+			card.pending = card.pending || pending;
+		}
+	}
+	return cards;
+}
+
+// ---------- shared parts ----------
+
+function header(title) {
+	return h(
+		"header",
+		{ class: "cwp-header" },
+		h("h1", { class: "cwp-title" }, title),
+		h(
+			"button",
+			{ type: "button", class: "cwp-menu-btn", "aria-label": t("menu"), onclick: openMenu },
+			"☰"
+		)
+	);
+}
+
+function banner() {
+	const parts = [];
+	if (!queue.isOnline())
+		parts.push(h("div", { class: "cwp-banner cwp-banner-off" }, t("offline")));
+	const waiting = state.rows.filter((row) => row.status === "waiting").length;
+	if (waiting)
+		parts.push(
+			h("div", { class: "cwp-banner cwp-banner-wait" }, t("waiting", { n: waiting }))
+		);
+	for (const row of state.rows.filter((r) => r.status === "refused")) {
+		parts.push(
+			h(
+				"div",
+				{ class: "cwp-banner cwp-banner-refused", role: "alert" },
+				h("strong", null, t("not_sent")),
+				h("div", null, [actionName(row.method), row.label].filter(Boolean).join(" · ")),
+				row.reason ? h("div", { class: "cwp-reason" }, row.reason) : null,
+				h(
+					"button",
+					{
+						type: "button",
+						class: "cwp-btn cwp-btn-plain",
+						onclick: () => queue.dismiss(row.seq),
+					},
+					t("dismiss")
+				)
+			)
+		);
+	}
+	return h("div", { class: "cwp-banners", "aria-live": "polite" }, parts);
+}
+
+function listNotes() {
+	return [
+		state.fromCache && !queue.isOnline()
+			? h("p", { class: "cwp-note" }, t("offline_list"))
+			: null,
+		state.loadError ? h("p", { class: "cwp-note cwp-note-bad" }, state.loadError) : null,
+		!state.data && !state.loadError && state.fromCache === false && !queue.isOnline()
+			? h("p", { class: "cwp-note cwp-note-bad" }, t("load_failed"))
+			: null,
+	];
+}
+
+function timer(since) {
+	if (!since) return null;
+	return h(
+		"span",
+		{ class: "cwp-timer", "data-since": since },
+		h("span", { class: "cwp-dot", "aria-hidden": "true" }),
+		formatDuration(queue.serverNow() - since)
+	);
+}
+
+function tick() {
+	for (const el of document.querySelectorAll(".cwp-timer[data-since]")) {
+		const since = Number(el.getAttribute("data-since"));
+		el.lastChild.textContent = formatDuration(queue.serverNow() - since);
+	}
+}
+
+// ---------- worker ----------
+
+async function onStart(card, cards) {
+	const other = cards.find((c) => c.since && c.job_card !== card.job_card);
+	if (other) {
+		const yes = await confirmSheet(
+			t("confirm_switch"),
+			t("confirm_switch_detail", { job: cardLabel(other) })
+		);
+		if (!yes) return;
+	}
+	await queue.enqueue("start", { job_card: card.job_card }, { label: cardLabel(card) });
+}
+
+function openStopSheet(card) {
+	// the stop time is the moment Stop was pressed, not when the sheet is saved
+	const at = new Date().toISOString();
+	const options = card.work_done_options || [];
+	let chosen = null;
+	let photo = null;
+	let photoBusy = false;
+	const { body, close } = openSheet(`${t("stop")} · ${cardLabel(card)}`);
+
+	const error = h("p", { class: "cwp-error", role: "alert" });
+	const save = h("button", { type: "button", class: "cwp-btn cwp-btn-stop" }, t("save_stop"));
+	const preview = h("div", { class: "cwp-photo-preview" });
+	const fileInput = h("input", {
+		type: "file",
+		accept: "image/*",
+		capture: "environment",
+		class: "cwp-hidden",
+	});
+	const photoBtn = h(
+		"button",
+		{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: () => fileInput.click() },
+		t("take_photo")
+	);
+	const remark = h("input", {
+		type: "text",
+		class: "cwp-input",
+		maxlength: REMARK_MAX,
+		autocomplete: "off",
+	});
+
+	const refresh = () => {
+		save.disabled = photoBusy || (options.length > 0 && !chosen);
+	};
+	const showPhoto = () => {
+		preview.replaceChildren();
+		if (!photo) return;
+		const url = URL.createObjectURL(photo);
+		const img = h("img", { src: url, alt: "" });
+		img.addEventListener("load", () => URL.revokeObjectURL(url));
+		preview.append(
+			img,
+			h(
+				"button",
+				{
+					type: "button",
+					class: "cwp-btn cwp-btn-plain",
+					onclick: () => {
+						photo = null;
+						showPhoto();
+					},
+				},
+				t("remove_photo")
+			)
+		);
+	};
+	fileInput.addEventListener("change", async () => {
+		const file = fileInput.files && fileInput.files[0];
+		fileInput.value = "";
+		if (!file) return;
+		photoBusy = true;
+		refresh();
+		error.textContent = "";
+		try {
+			photo = await resizePhoto(file);
+		} catch (e) {
+			photo = null;
+			error.textContent = t("photo_failed");
+		}
+		photoBusy = false;
+		showPhoto();
+		refresh();
+	});
+
+	save.addEventListener("click", async () => {
+		if (options.length && !chosen) {
+			error.textContent = t("choose_what_done");
+			return;
+		}
+		save.disabled = true;
+		close();
+		await queue.enqueue(
+			"stop",
+			{
+				job_card: card.job_card,
+				at,
+				work_done: chosen || "",
+				remark: remark.value.trim() || null,
+			},
+			{ label: cardLabel(card), photo }
+		);
+	});
+
+	append(body, [
+		options.length
+			? [
+					h("h3", { class: "cwp-label" }, t("what_done")),
+					choiceList("work_done", options, (value) => {
+						chosen = value;
+						error.textContent = "";
+						refresh();
+					}),
+			  ]
+			: null,
+		h("h3", { class: "cwp-label" }, t("photo")),
+		photoBtn,
+		fileInput,
+		preview,
+		h("label", { class: "cwp-label" }, t("remark"), remark),
+		error,
+		h(
+			"div",
+			{ class: "cwp-actions" },
+			save,
+			h(
+				"button",
+				{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: close },
+				t("cancel")
+			)
+		),
+	]);
+	refresh();
+}
+
+function workerCard(card, cards) {
+	const running = Boolean(card.since);
+	const blocked = Boolean(card.blocked_by) && !running;
+	const meta = [];
+	if (running) meta.push(timer(card.since));
+	else if (card.minutes_today > 0) {
+		meta.push(
+			h("span", null, t("today_time", { time: formatDuration(card.minutes_today * 60000) }))
+		);
+	}
+	if (card.pending) meta.push(h("span", { class: "cwp-badge" }, t("will_send")));
+	let classes = "cwp-card";
+	if (running) classes += " cwp-card-running";
+	if (blocked) classes += " cwp-card-blocked";
+	return h(
+		"article",
+		{ class: classes },
+		h("div", { class: "cwp-card-title" }, card.vehicle || card.job || card.job_card),
+		card.operation ? h("div", { class: "cwp-card-op" }, card.operation) : null,
+		card.workstation ? h("div", { class: "cwp-card-place" }, card.workstation) : null,
+		running ? h("div", { class: "cwp-card-now" }, t("working_now")) : null,
+		meta.length ? h("div", { class: "cwp-card-meta" }, meta) : null,
+		blocked ? h("div", { class: "cwp-blocked" }, t("blocked", { op: card.blocked_by })) : null,
+		running
+			? h(
+					"button",
+					{
+						type: "button",
+						class: "cwp-btn cwp-btn-stop",
+						onclick: () => openStopSheet(card),
+					},
+					t("stop")
+			  )
+			: h(
+					"button",
+					{
+						type: "button",
+						class: "cwp-btn cwp-btn-start",
+						disabled: blocked,
+						onclick: () => onStart(card, cards),
+					},
+					t("start")
+			  )
+	);
+}
+
+function workerScreen() {
+	const data = state.data || {};
+	const name = data.name || state.boot.employee_name || "";
+	const cards = workerCards();
+	return [
+		header(name ? t("hello", { name }) : "Coach Works"),
+		banner(),
+		h(
+			"main",
+			{ class: "cwp-main" },
+			h("h2", { class: "cwp-h2" }, t("todays_work")),
+			data.place ? h("p", { class: "cwp-place" }, t("place", { place: data.place })) : null,
+			state.data && !data.place ? h("p", { class: "cwp-note" }, t("no_place")) : null,
+			listNotes(),
+			state.data && !cards.length ? h("p", { class: "cwp-empty" }, t("no_cards")) : null,
+			h(
+				"div",
+				{ class: "cwp-cards" },
+				cards.map((card) => workerCard(card, cards))
+			)
+		),
+	];
+}
+
+// ---------- supervisor ----------
+
+function timeInputValue(text) {
+	const m = /^(\d{1,2}):(\d{2})$/.exec(text || "");
+	if (!m) return null;
+	const date = new Date();
+	date.setHours(+m[1], +m[2], 0, 0);
+	return date;
+}
+
+function openLogSheet(card) {
+	const workers = (state.data && state.data.workers) || [];
+	const options = card.work_done_options || [];
+	let chosen = null;
+	const { body, close } = openSheet(`${t("log_work")} · ${cardLabel(card)}`);
+	const worker = h(
+		"select",
+		{ class: "cwp-input" },
+		h("option", { value: "" }, t("choose_worker")),
+		workers.map((w) => h("option", { value: w.employee }, w.employee_name || w.employee))
+	);
+	const from = h("input", { type: "time", class: "cwp-input" });
+	const to = h("input", { type: "time", class: "cwp-input" });
+	const remark = h("input", {
+		type: "text",
+		class: "cwp-input",
+		maxlength: REMARK_MAX,
+		autocomplete: "off",
+	});
+	const error = h("p", { class: "cwp-error", role: "alert" });
+	const save = h("button", { type: "button", class: "cwp-btn cwp-btn-primary" }, t("save"));
+
+	save.addEventListener("click", async () => {
+		const start = timeInputValue(from.value);
+		const end = timeInputValue(to.value);
+		if (!worker.value) {
+			error.textContent = t("choose_worker");
+			return;
+		}
+		if (!start || !end || end <= start) {
+			error.textContent = t("times_needed");
+			return;
+		}
+		if (end.getTime() > Date.now() + FUTURE_SLACK_MS) {
+			error.textContent = t("time_future");
+			return;
+		}
+		if (options.length && !chosen) {
+			error.textContent = t("choose_what_done");
+			return;
+		}
+		save.disabled = true;
+		close();
+		await queue.enqueue(
+			"log_for",
+			{
+				job_card: card.job_card,
+				employee: worker.value,
+				from_time: start.toISOString(),
+				to_time: end.toISOString(),
+				work_done: chosen || "",
+				remark: remark.value.trim() || null,
+			},
+			{ label: cardLabel(card) }
+		);
+	});
+
+	append(body, [
+		h("label", { class: "cwp-label" }, t("worker"), worker),
+		h(
+			"div",
+			{ class: "cwp-row" },
+			h("label", { class: "cwp-label" }, t("from_time"), from),
+			h("label", { class: "cwp-label" }, t("to_time"), to)
+		),
+		options.length
+			? [
+					h("h3", { class: "cwp-label" }, t("what_done")),
+					choiceList("log_work_done", options, (value) => {
+						chosen = value;
+						error.textContent = "";
+					}),
+			  ]
+			: null,
+		h("label", { class: "cwp-label" }, t("remark"), remark),
+		error,
+		h(
+			"div",
+			{ class: "cwp-actions" },
+			save,
+			h(
+				"button",
+				{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: close },
+				t("cancel")
+			)
+		),
+	]);
+}
+
+function supervisorCard(card, hasWorkers, waitingCards) {
+	const running = card.running || [];
+	const today = card.today || [];
+	return h(
+		"article",
+		{ class: "cwp-card" + (card.blocked_by ? " cwp-card-blocked" : "") },
+		h("div", { class: "cwp-card-title" }, card.vehicle || card.job || card.job_card),
+		card.operation ? h("div", { class: "cwp-card-op" }, card.operation) : null,
+		card.blocked_by
+			? h("div", { class: "cwp-blocked" }, t("blocked", { op: card.blocked_by }))
+			: null,
+		waitingCards.has(card.job_card) ? h("span", { class: "cwp-badge" }, t("will_send")) : null,
+		h(
+			"ul",
+			{ class: "cwp-people" },
+			running.length
+				? running.map((r) =>
+						h(
+							"li",
+							{ class: "cwp-person-running" },
+							timer(parseServerTime(r.since)),
+							" ",
+							r.employee_name || r.employee,
+							" · ",
+							t("since", { time: clock(parseServerTime(r.since)) })
+						)
+				  )
+				: h("li", { class: "cwp-muted" }, t("nobody_working"))
+		),
+		today.length
+			? h(
+					"div",
+					{ class: "cwp-today" },
+					h("div", { class: "cwp-label" }, t("todays_work")),
+					h(
+						"ul",
+						{ class: "cwp-people" },
+						today.map((log) =>
+							h(
+								"li",
+								null,
+								`${log.employee_name || ""} ${clock(
+									parseServerTime(log.from_time)
+								)}–${clock(parseServerTime(log.to_time))}`,
+								log.work_done ? ` · ${log.work_done}` : ""
+							)
+						)
+					)
+			  )
+			: null,
+		h(
+			"button",
+			{
+				type: "button",
+				class: "cwp-btn cwp-btn-primary",
+				disabled: !hasWorkers || Boolean(card.blocked_by),
+				onclick: () => openLogSheet(card),
+			},
+			t("log_work")
+		)
+	);
+}
+
+function supervisorScreen() {
+	const data = state.data || {};
+	const places = data.places || [];
+	const refused = data.refused || [];
+	const hasWorkers = Boolean((data.workers || []).length);
+	const waitingCards = new Set(
+		state.rows.filter((row) => row.status === "waiting").map((row) => row.args.job_card)
+	);
+	const name = state.boot.employee_name || "";
+	return [
+		header(name ? t("hello", { name }) : "Coach Works"),
+		banner(),
+		h(
+			"main",
+			{ class: "cwp-main" },
+			listNotes(),
+			refused.length
+				? h(
+						"section",
+						{ class: "cwp-refused-list" },
+						h("h2", { class: "cwp-h2" }, t("refused_list")),
+						h(
+							"ul",
+							{ class: "cwp-people" },
+							refused.map((row) =>
+								h(
+									"li",
+									null,
+									h(
+										"div",
+										null,
+										[row.employee_name, actionName(row.action), row.job_card]
+											.filter(Boolean)
+											.join(" · ")
+									),
+									row.reason
+										? h("div", { class: "cwp-reason" }, row.reason)
+										: null
+								)
+							)
+						)
+				  )
+				: null,
+			h("h2", { class: "cwp-h2" }, t("jobs_by_place")),
+			state.data && !hasWorkers ? h("p", { class: "cwp-note" }, t("no_workers")) : null,
+			state.data && !places.length ? h("p", { class: "cwp-empty" }, t("no_cards")) : null,
+			places.map((place) =>
+				h(
+					"section",
+					{ class: "cwp-place-group" },
+					h("h3", { class: "cwp-place-name" }, place.workstation || t("no_place_name")),
+					h(
+						"div",
+						{ class: "cwp-cards" },
+						(place.cards || []).map((card) =>
+							supervisorCard(card, hasWorkers, waitingCards)
+						)
+					)
+				)
+			)
+		),
+	];
+}
+
+// ---------- login, not-staff, menu ----------
+
+function langSwitch(onDone) {
+	return h(
+		"div",
+		{ class: "cwp-langs", role: "group", "aria-label": t("language") },
+		LANGS.map(([code, label]) =>
+			h(
+				"button",
+				{
+					type: "button",
+					class: "cwp-btn cwp-btn-plain" + (getLang() === code ? " cwp-on" : ""),
+					"aria-pressed": getLang() === code ? "true" : "false",
+					lang: code,
+					onclick: () => {
+						setLang(code);
+						state.loginDrawn = false;
+						render();
+						if (onDone) onDone();
+					},
+				},
+				label
+			)
+		)
+	);
+}
+
+function loginScreen() {
+	const phone = h("input", {
+		type: "tel",
+		inputmode: "numeric",
+		autocomplete: "tel",
+		class: "cwp-input cwp-input-big",
+		maxlength: 16,
+	});
+	const pin = h("input", {
+		type: "password",
+		inputmode: "numeric",
+		pattern: "[0-9]*",
+		autocomplete: "current-password",
+		class: "cwp-input cwp-input-big",
+		maxlength: 4,
+	});
+	const error = h("p", { class: "cwp-error", role: "alert" });
+	const submit = h("button", { type: "submit", class: "cwp-btn cwp-btn-primary" }, t("login"));
+	const form = h(
+		"form",
+		{ class: "cwp-login", novalidate: true },
+		h("label", { class: "cwp-label" }, t("phone"), phone),
+		h("label", { class: "cwp-label" }, t("pin"), pin),
+		error,
+		submit
+	);
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const digits = phone.value.replace(/\D/g, "");
+		if (digits.length < 10 || !/^\d{4}$/.test(pin.value)) {
+			error.textContent = t("need_phone_pin");
+			return;
+		}
+		submit.disabled = true;
+		submit.textContent = t("login_wait");
+		error.textContent = "";
+		try {
+			const answer = await queue.login(digits, pin.value);
+			if (answer && answer.ok) {
+				// the new session's CSRF token comes with the page
+				window.location.reload();
+				return;
+			}
+			error.textContent = t("server_error");
+		} catch (e) {
+			error.textContent =
+				e.kind === "network" ? t("no_network") : e.message || t("server_error");
+		}
+		submit.disabled = false;
+		submit.textContent = t("login");
+	});
+	const waiting = state.rows.filter((row) => row.status === "waiting").length;
+	return [
+		h("header", { class: "cwp-header" }, h("h1", { class: "cwp-title" }, "Coach Works")),
+		h(
+			"main",
+			{ class: "cwp-main" },
+			state.needLogin || waiting ? h("p", { class: "cwp-note" }, t("login_again")) : null,
+			form,
+			langSwitch(),
+			h("a", { class: "cwp-link", href: "/login?redirect-to=/cw" }, t("office_login"))
+		),
+	];
+}
+
+function notStaffScreen() {
+	return [
+		header("Coach Works"),
+		h(
+			"main",
+			{ class: "cwp-main" },
+			h("p", { class: "cwp-note cwp-note-bad" }, t("not_staff")),
+			h(
+				"button",
+				{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: logout },
+				t("logout")
+			)
+		),
+	];
+}
+
+async function logout() {
+	const waiting = state.rows.filter((row) => row.status === "waiting").length;
+	if (waiting && !(await confirmSheet(t("logout"), t("logout_waiting", { n: waiting })))) return;
+	try {
+		await queue.call("logout");
+	} catch (e) {
+		if (e.kind === "network") {
+			infoSheet(t("no_network"));
+			return;
+		}
+	}
+	await store.clearAll().catch(() => null);
+	window.location.reload();
+}
+
+function openMenu() {
+	const { body, close } = openSheet(t("menu"));
+	append(body, [
+		h("h3", { class: "cwp-label" }, t("language")),
+		langSwitch(close),
+		h(
+			"button",
+			{
+				type: "button",
+				class: "cwp-btn cwp-btn-plain",
+				onclick: () => {
+					close();
+					queue.flush();
+					load();
+				},
+			},
+			t("refresh")
+		),
+		h(
+			"button",
+			{
+				type: "button",
+				class: "cwp-btn cwp-btn-plain",
+				onclick: () => {
+					close();
+					logout();
+				},
+			},
+			t("logout")
+		),
+		h(
+			"button",
+			{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: close },
+			t("close")
+		),
+	]);
+}
+
+// ---------- drawing and start-up ----------
+
+function render() {
+	if (!state.root) return;
+	const loginNeeded = state.role === "guest" || state.needLogin;
+	if (loginNeeded) {
+		// drawn once, so typing is not lost when the network state changes
+		if (state.loginDrawn) return;
+		state.loginDrawn = true;
+		state.root.replaceChildren(...loginScreen());
+		return;
+	}
+	state.loginDrawn = false;
+	let parts;
+	if (state.role === "worker") parts = workerScreen();
+	else if (state.role === "supervisor") parts = supervisorScreen();
+	else parts = notStaffScreen();
+	state.root.replaceChildren(...parts.flat(Infinity).filter(Boolean));
+}
+
+// The phone keeps one person's data: another person's queue and list are dropped
+async function claimStore(user) {
+	try {
+		const owner = await store.cacheGet("owner");
+		if (owner && owner !== user) await store.clearAll();
+		await store.cacheSet("owner", user);
+	} catch (e) {
+		// IndexedDB not available: the page still works online
+	}
+}
+
+function registerServiceWorker() {
+	if (!("serviceWorker" in navigator)) return;
+	navigator.serviceWorker.register("/cw-sw.js", { scope: "/cw" }).catch(() => null);
+}
+
+export async function startApp(root) {
+	state.root = root;
+	const bootEl = document.getElementById("cwp-boot");
+	try {
+		state.boot = JSON.parse((bootEl && bootEl.textContent) || "{}") || {};
+	} catch (e) {
+		state.boot = {};
+	}
+	state.role = state.boot.role || "guest";
+	setLang(getLang());
+	queue.configure({
+		csrfToken: state.boot.csrf_token,
+		serverError: () => t("server_error"),
+		onChange: refreshRows,
+		onAuthLost: () => {
+			state.needLogin = true;
+			render();
+		},
+		onSent: load,
+	});
+	registerServiceWorker();
+
+	if (state.role === "guest" || state.role === "none") {
+		// a guest keeps the queue (the session may only have run out); it is sent after the login
+		await refreshRows();
+		return;
+	}
+	await claimStore(state.boot.user);
+	await loadCached();
+	await refreshRows();
+	queue.watch();
+	setInterval(tick, TICK_MS);
+	await load();
+	queue.flush();
+}

@@ -1,0 +1,26 @@
+{
+	"name": "Coach Works",
+	"short_name": "CW",
+	"description": "Start and stop work on your jobs.",
+	"lang": "ml",
+	"start_url": "/cw",
+	"scope": "/cw",
+	"display": "standalone",
+	"orientation": "portrait",
+	"background_color": "#ffffff",
+	"theme_color": "#0f3d2e",
+	"icons": [
+		{
+			"src": "/assets/coach_works/images/cw-192.png",
+			"sizes": "192x192",
+			"type": "image/png",
+			"purpose": "any"
+		},
+		{
+			"src": "/assets/coach_works/images/cw-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "any"
+		}
+	]
+}

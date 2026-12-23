@@ -1,0 +1,31 @@
+"""The worker and supervisor phone page at /cw: one HTML shell; the bundle does the rest."""
+
+import frappe
+import frappe.sessions
+
+from coach_works.worker_app.auth import app_role, employee_of
+
+no_cache = 1
+sitemap = 0
+
+
+def get_context(context):
+	user = frappe.session.user
+	boot = {"user": user, "role": "guest", "csrf_token": None, "employee_name": None}
+	if user != "Guest":
+		role = app_role(user)
+		boot["role"] = role or "none"
+		had_token = bool(frappe.local.session.data.csrf_token)
+		boot["csrf_token"] = frappe.sessions.get_csrf_token()
+		if role and (employee := employee_of(user)):
+			boot["employee_name"] = frappe.db.get_value("Employee", employee, "employee_name")
+		if not had_token:
+			# the new token is saved in the session record; a GET request is committed only when asked
+			frappe.local.flags.commit = True
+
+	context.no_cache = 1
+	context.app_role = boot["role"]
+	context.csrf_token = boot["csrf_token"]
+	context.boot = boot
+	context.html_lang = "ml"
+	return context

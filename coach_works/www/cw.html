@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="{{ html_lang }}">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="theme-color" content="#0f3d2e">
+	<meta name="robots" content="noindex">
+	<title>Coach Works</title>
+	<link rel="manifest" href="/cw-manifest.json">
+	<link rel="icon" type="image/png" href="/assets/coach_works/images/cw-192.png">
+	<link rel="apple-touch-icon" href="/assets/coach_works/images/cw-192.png">
+	{{ include_style("cw.bundle.css") }}
+</head>
+<body class="cwp-body">
+	<div id="cwp-app" class="cwp" data-role="{{ app_role }}">
+		<p class="cwp-loading">Coach Works</p>
+	</div>
+	<noscript>Coach Works needs JavaScript.</noscript>
+	<script type="application/json" id="cwp-boot">{{ boot | tojson }}</script>
+	{{ include_script("cw.bundle.js") }}
+</body>
+</html>
