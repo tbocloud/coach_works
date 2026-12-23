@@ -290,16 +290,14 @@ class TestGlobalSearch(ERPNextTestSuite):
 	def test_global_search_drops_unreadable_hits(self):
 		from frappe.utils.global_search import rebuild_for_doctype
 
-		make_customer("_Test Searchable Buyer")
-		rebuild_for_doctype("Customer")
-		self.as_user("Administrator")
-		self.assertIn("Customer", [r["doctype"] for r in self.call(text="Searchable Buyer")["results"]])
-		self.as_user(make_user("ai.cancust@example.com", ["Coach Office", "Sales User"]))
-		seen = self.call(text="Searchable Buyer")
-		self.assertIn("Customer", [r["doctype"] for r in seen["results"]])
-		self.as_user(make_user("ai.nocust@example.com", ["Coach Worker"]))
-		data = self.call(text="Searchable Buyer")
-		self.assertNotIn("Customer", [r["doctype"] for r in data["results"]])
+		make_customer_vehicle(registration_no="KL07UR4321")
+		rebuild_for_doctype("Customer Vehicle")
+		self.as_user(make_user("ai.canveh@example.com", ["Coach Office"]))
+		seen = self.call(text="KL07UR4321")
+		self.assertIn("Customer Vehicle", [r["doctype"] for r in seen["results"]])
+		self.as_user(make_user("ai.noveh@example.com", ["Blogger"]))
+		data = self.call(text="KL07UR4321")
+		self.assertNotIn("Customer Vehicle", [r["doctype"] for r in data["results"]])
 
 	def test_snippet_dropped_when_money_hidden(self):
 		from frappe.utils.global_search import rebuild_for_doctype
