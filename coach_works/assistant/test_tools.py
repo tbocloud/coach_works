@@ -1,10 +1,18 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
 from coach_works.assistant import tools
-from coach_works.tests.factory import make_build_rows, make_coach_job, make_user
+from coach_works.tests.factory import (
+	make_build_rows,
+	make_coach_job,
+	make_company,
+	make_customer,
+	make_customer_vehicle,
+	make_user,
+)
 
 
 class TestTools(ERPNextTestSuite):
@@ -18,7 +26,10 @@ class TestTools(ERPNextTestSuite):
 
 	def test_find_records_respects_permissions(self):
 		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
-		self.assertEqual(self.call("find_records", doctype="Sales Invoice"), {"error": "Not permitted"})
+		self.assertEqual(
+			self.call("find_records", doctype="Sales Invoice"),
+			{"error": "You cannot see Sales Invoice records."},
+		)
 
 	def test_supervisor_gets_no_currency(self):
 		job = make_coach_job()
@@ -83,6 +94,46 @@ class TestTools(ERPNextTestSuite):
 		rows = self.call("find_records", doctype="Coach Job", fields=["name", "balance_due"])
 		self.assertTrue(rows)
 		self.assertTrue(all("balance_due" not in r for r in rows))
+
+	def test_refusal_no_read(self):
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		out = self.call("find_records", doctype="Sales Invoice")
+		self.assertEqual(out, {"error": "You cannot see Sales Invoice records."})
+
+	def test_refusal_no_record(self):
+		job = make_coach_job()
+		other = make_company("_Test AI Other Co", "_TAO")
+		user = make_user("ai.office@example.com", ["Coach Office"])
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": user, "allow": "Company", "for_value": other}
+		).insert(ignore_permissions=True)
+		self.as_user(user)
+		out = self.call("get_record", doctype="Coach Job", name=job.name)
+		self.assertEqual(out, {"error": "You cannot open this Coach Job."})
+
+	def test_refusal_blocked(self):
+		out = self.call("find_records", doctype="AI Assistant Provider")
+		self.assertEqual(out, {"error": "AI Assistant Provider is not available to the assistant."})
+		out = self.call("get_record", doctype="User", name="Administrator")
+		self.assertEqual(out, {"error": "User is not available to the assistant."})
+
+	def test_refused_sentences(self):
+		self.assertEqual(tools.Refused("no_read", "X").sentence(), "You cannot see X records.")
+		self.assertIsInstance(tools.Refused("blocked", "X"), frappe.PermissionError)
+
+	def test_unknown_field_did_you_mean(self):
+		out = self.call("find_records", doctype="Coach Job", filters={"custmer": "X"})
+		self.assertTrue(out["error"].startswith("No field custmer on Coach Job. Did you mean customer"), out)
+		out = self.call("find_records", doctype="Coach Job", filters={"zzzzzzzz": "X"})
+		self.assertEqual(out, {"error": "No field zzzzzzzz on Coach Job."})
+
+	def test_left_out_fields(self):
+		make_coach_job()
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		out = self.call("find_records", doctype="Coach Job", fields=["name", "balance_due"])
+		self.assertEqual(out["left_out"], ["balance_due — not allowed"])
+		self.assertTrue(out["rows"])
+		self.assertTrue(all("balance_due" not in r for r in out["rows"]))
 
 	def test_count_by(self):
 		make_coach_job()
@@ -160,7 +211,7 @@ class TestTools(ERPNextTestSuite):
 		):
 			out = self.call("find_records", doctype=doctype, filters=filters)
 			self.assertIn("error", out, filters)
-			self.assertTrue(out["error"].startswith("Cannot filter on"), out)
+			self.assertTrue(out["error"].startswith("You cannot filter on"), out)
 		out = self.call(
 			"count_by", doctype="Coach Job", group_by="job_type", filters={"balance_due": [">", 1]}
 		)
@@ -217,3 +268,158 @@ class TestTools(ERPNextTestSuite):
 
 	def test_describe_label(self):
 		self.assertEqual(self.call("describe_doctype", doctype="Coach Job")["label"], "Coach Job")
+
+
+class TestGlobalSearch(ERPNextTestSuite):
+	def as_user(self, user):
+		original = frappe.session.user
+		frappe.set_user(user)
+		self.addCleanup(frappe.set_user, original)
+
+	def call(self, **kwargs):
+		return json.loads(tools.run("global_search", kwargs))
+
+	def test_global_search_finds_vehicle_by_registration(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07AB1234")
+		rebuild_for_doctype("Customer Vehicle")
+		data = self.call(text="KL07AB1234")
+		self.assertIn("Customer Vehicle", [r["doctype"] for r in data["results"]])
+
+	def test_global_search_drops_unreadable_hits(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07UR4321")
+		rebuild_for_doctype("Customer Vehicle")
+		self.as_user(make_user("ai.canveh@example.com", ["Coach Office"]))
+		seen = self.call(text="KL07UR4321")
+		self.assertIn("Customer Vehicle", [r["doctype"] for r in seen["results"]])
+		self.as_user(make_user("ai.noveh@example.com", ["Desk User"]))
+		data = self.call(text="KL07UR4321")
+		self.assertNotIn("Customer Vehicle", [r["doctype"] for r in data["results"]])
+
+	def test_snippet_dropped_when_money_hidden(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07ZZ9999")
+		rebuild_for_doctype("Customer Vehicle")
+		self.as_user(make_user("ai.supsearch@example.com", ["Coach Supervisor"]))
+		data = self.call(text="KL07ZZ9999")
+		for row in data["results"]:
+			self.assertNotIn("snippet", row)
+		self.as_user(make_user("ai.officesearch@example.com", ["Coach Office"]))
+		rows = self.call(text="KL07ZZ9999")["results"]
+		self.assertTrue(rows)
+		self.assertIn("snippet", rows[0])
+
+	def test_global_search_short_text(self):
+		self.assertEqual(self.call(text=" a "), {"error": "Type at least 2 characters."})
+
+	def test_global_search_refuses_skipped_and_blocked_doctypes(self):
+		for dt in ("File", "User"):
+			self.assertEqual(
+				self.call(text="anything", doctype=dt),
+				{"error": f"{dt} is not available to the assistant."},
+			)
+
+	def test_title_and_snippet_follow_field_access(self):
+		from frappe.utils.global_search import rebuild_for_doctype
+
+		make_customer_vehicle(registration_no="KL07TT5555")
+		rebuild_for_doctype("Customer Vehicle")
+		self.as_user(make_user("ai.titleoffice@example.com", ["Coach Office"]))
+		row = self.call(text="KL07TT5555")["results"][0]
+		self.assertIn("snippet", row)
+		self.assertTrue(row["title"])
+		with patch.object(tools, "_readable_fields", return_value={"name": frappe._dict(fieldname="name")}):
+			row = self.call(text="KL07TT5555")["results"][0]
+		self.assertNotIn("snippet", row)
+		self.assertEqual(row["title"], row["name"])
+
+	def test_global_search_doctype_needs_read(self):
+		self.as_user(make_user("ai.nodoc@example.com", ["Desk User"]))
+		self.assertEqual(
+			self.call(text="anything", doctype="Customer Vehicle"),
+			{"error": "You cannot see Customer Vehicle records."},
+		)
+
+	def test_nothing_found_note_mentions_index_delay(self):
+		with patch("frappe.utils.global_search.search", return_value=[]):
+			note = self.call(text="zzzz")["note"]
+		self.assertIn("Nothing found.", note)
+		self.assertIn("few minutes", note)
+
+	def test_snippet_needs_child_search_fields_readable(self):
+		parent = frappe._dict(
+			fields=[frappe._dict(fieldname="a", in_global_search=1)],
+			get_table_fields=lambda: [frappe._dict(fieldname="items", options="Child")],
+		)
+		child = frappe._dict(fields=[frappe._dict(fieldname="secret", in_global_search=1)])
+		metas = {"Parent": parent, "Child": child}
+		readable = {"a": 1}
+		with (
+			patch.object(frappe, "get_meta", side_effect=lambda dt: metas[dt]),
+			patch.object(tools, "_readable_fields", return_value={"secret": 1}) as child_read,
+		):
+			self.assertTrue(tools._snippet_allowed("Parent", readable))
+			child_read.return_value = {"name": 1}
+			self.assertFalse(tools._snippet_allowed("Parent", readable))
+			child_read.assert_called_with("Child", parenttype="Parent")
+
+	def test_masters_are_promoted_before_cut(self):
+		hits = [
+			{"doctype": "Item", "name": "I-1", "content": "x"},
+			{"doctype": "Customer", "name": "C-1", "content": "x"},
+		]
+		with (
+			patch("frappe.utils.global_search.search", return_value=hits),
+			patch.object(tools, "_search_readable", return_value=True),
+		):
+			rows = self.call(text="xx", limit=1)["results"]
+		self.assertEqual([r["name"] for r in rows], ["C-1"])
+
+
+class TestGlobalSearchIndex(ERPNextTestSuite):
+	def rows(self):
+		settings = frappe.get_single("Global Search Settings")
+		return [r.document_type for r in settings.allowed_in_global_search]
+
+	def test_sync_keeps_existing_rows_and_adds_once(self):
+		from coach_works import install
+
+		settings = frappe.get_single("Global Search Settings")
+		settings.allowed_in_global_search = [
+			r for r in settings.allowed_in_global_search if r.document_type not in install.SEARCH_DOCTYPES
+		]
+		if "Customer" not in self.rows():
+			settings.append("allowed_in_global_search", {"document_type": "Customer"})
+		settings.save()
+		install.rebuild_global_search()
+		install.rebuild_global_search()
+		rows = self.rows()
+		self.assertIn("Customer", rows)
+		for dt in install.SEARCH_DOCTYPES:
+			self.assertEqual(rows.count(dt), 1, dt)
+
+	def test_rebuild_survives_a_row_naming_a_deleted_doctype(self):
+		from coach_works import install
+
+		settings = frappe.get_single("Global Search Settings")
+		settings.allowed_in_global_search = [
+			r for r in settings.allowed_in_global_search if r.document_type not in install.SEARCH_DOCTYPES
+		]
+		settings.save()
+		bogus = frappe.get_doc(
+			{
+				"doctype": "Global Search DocType",
+				"parent": "Global Search Settings",
+				"parenttype": "Global Search Settings",
+				"parentfield": "allowed_in_global_search",
+				"document_type": "Coach Works Gone DocType",
+				"idx": 99,
+			}
+		)
+		bogus.db_insert()
+		frappe.clear_document_cache("Global Search Settings")
+		install.rebuild_global_search()

@@ -79,6 +79,12 @@ def _owned(name: str):
 	return doc
 
 
+def my_day_chip() -> str:
+	"""The chip label, which is also the question it sends, in the user's desk language."""
+	english, malayalam = messages.TEXTS["my_day_chip"]
+	return malayalam if (frappe.local.lang or "").startswith("ml") else english
+
+
 @frappe.whitelist()
 def status() -> dict:
 	user = frappe.session.user
@@ -88,6 +94,7 @@ def status() -> dict:
 		"allowed": _allowed(user),
 		"configured": bool(providers.get_providers()),
 		"is_manager": _is_manager(user),
+		"my_day_chip": my_day_chip(),
 	}
 
 
@@ -177,6 +184,7 @@ def run(conversation: str, user: str, message_row: str | None = None):
 				"role": "assistant",
 				"content": result["content"],
 				"links": json.dumps(result.get("links") or []),
+				"basis": json.dumps(result.get("basis") or []),
 				"tools_used": ",".join(result.get("tools_used") or []),
 				"guarded": cint(bool(result.get("guarded"))),
 				"tokens": cint(result.get("tokens")),
@@ -236,11 +244,16 @@ def conversation(name: str) -> dict:
 			links = json.loads(row.links) if isinstance(row.links, str) else (row.links or [])
 		except ValueError:
 			links = []
+		try:
+			basis = json.loads(row.basis) if row.basis else []
+		except ValueError:
+			basis = []
 		messages.append(
 			{
 				"role": row.role,
 				"content": row.content,
 				"links": links,
+				"basis": basis,
 				"tools_used": row.tools_used,
 				"creation": row.creation,
 			}

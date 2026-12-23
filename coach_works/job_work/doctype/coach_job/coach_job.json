@@ -43,7 +43,8 @@
    "label": "Title",
    "hidden": 1,
    "read_only": 1,
-   "no_copy": 1
+   "no_copy": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "job_type",
@@ -73,7 +74,8 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "search_index": 1
+   "search_index": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "customer_vehicle",
@@ -81,7 +83,8 @@
    "label": "Vehicle",
    "options": "Customer Vehicle",
    "mandatory_depends_on": "eval:doc.job_type!='Job Work'",
-   "search_index": 1
+   "search_index": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "what_is_built",
@@ -265,7 +268,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-20 12:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Coach Job",

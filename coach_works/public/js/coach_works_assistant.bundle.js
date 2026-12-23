@@ -243,9 +243,10 @@
 		$chips.empty();
 		if (!boot.configured || state.waiting) return;
 		const on_job = state.context && state.context.doctype === "Coach Job";
+		const my_day = boot.my_day_chip || "My day";
 		const list = on_job
 			? ["ഈ ജോബ് എവിടെ എത്തി?", "What is left on this job?"]
-			: ["Late jobs", "ഈ മാസം എത്ര വണ്ടി deliver ചെയ്തു?"];
+			: [my_day, "Late jobs", "ഈ മാസം എത്ര വണ്ടി deliver ചെയ്തു?"];
 		list.forEach((text) => {
 			$('<button class="btn btn-xs btn-default cw-suggestion"></button>')
 				.text(text)
@@ -264,9 +265,28 @@
 		scroll_down();
 	}
 
-	function add_assistant(text, links) {
+	function add_assistant(text, links, basis) {
 		const $b = $('<div class="cw-bubble cw-assistant-msg"></div>');
 		$b.append($('<div class="cw-text"></div>').html(format_text(text)));
+		(basis || []).slice(0, 3).forEach((b) => {
+			if (!b || !b.doctype) return;
+			const parts = [__("Based on:") + " " + String(b.doctype)];
+			(b.filters || []).forEach((f) => parts.push(String(f)));
+			if (b.total != null && b.shown != null && b.total > b.shown)
+				parts.push(__("{0} of {1} shown", [b.shown, b.total]));
+			const $line = $('<div class="cw-basis"></div>').text(parts.join(" · "));
+			if (typeof b.open === "string" && b.open.indexOf("/app/") === 0) {
+				$line.append(document.createTextNode(" · "));
+				$('<a class="cw-basis-open"></a>')
+					.text(__("Open list"))
+					.attr("href", b.open)
+					.on("click", () => {
+						if (is_mobile()) set_open(false);
+					})
+					.appendTo($line);
+			}
+			$b.append($line);
+		});
 		if (links && links.length) {
 			const $row = $('<div class="cw-links"></div>');
 			links.forEach((link) => {
@@ -308,7 +328,7 @@
 		$messages.empty();
 		(doc.messages || []).forEach((m) => {
 			if (m.role === "user") add_user(m.content);
-			else add_assistant(m.content, m.links);
+			else add_assistant(m.content, m.links, m.basis);
 		});
 		// every render wipes the bubble, so put it back while the answer is still awaited
 		if (state.waiting) show_thinking();

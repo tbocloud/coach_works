@@ -6,10 +6,10 @@ A Coach Supervisor (money_hidden) gets no money from any skill.
 """
 
 import frappe
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from coach_works import api
-from coach_works.assistant.tools import Tool, money_hidden, register
+from coach_works.assistant.tools import Tool, _count_by, money_hidden, register
 from coach_works.services.estimate import GST_DIVISOR, net_rate
 
 NOT_PERMITTED = {"error": "Not permitted"}
@@ -117,10 +117,9 @@ def _open_jobs_at(workstations: set) -> dict:
 	return out
 
 
-def late_jobs(company: str | None = None) -> dict:
-	if not _can_read("Coach Job"):
-		return NOT_PERMITTED
-	company = company or None
+def _late_rows(company: str | None, today) -> list:
+	"""Open jobs past their promised date, the latest first, as the session user."""
+	_need_read("Coach Job")
 	open_jobs = frappe.get_list(
 		"Coach Job",
 		filters=api.with_company({"status": "Open"}, company),
@@ -130,9 +129,17 @@ def late_jobs(company: str | None = None) -> dict:
 	for job in open_jobs:
 		job.vehicle = job.customer_vehicle
 	companies = {job.name: job.company for job in open_jobs}
-	late = api.late_jobs(open_jobs=open_jobs, today=getdate(nowdate()))
+	late = api.late_jobs(open_jobs=open_jobs, today=today)
 	for row in late:
 		row["company"] = companies.get(row["name"])
+	return late
+
+
+def late_jobs(company: str | None = None) -> dict:
+	if not _can_read("Coach Job"):
+		return NOT_PERMITTED
+	company = company or None
+	late = _late_rows(company, getdate(nowdate()))
 	return {"company": company, "count": len(late), "jobs": late[:MAX_ROWS]}
 
 
@@ -248,6 +255,254 @@ def template_price(template: str) -> dict:
 	}
 
 
+def _section(read, extra=()):
+	"""One part of an answer, read as the user: `{"no_access": True}` when they may not read it.
+
+	`extra` names more exceptions that also mean "may not read it" for this section.
+	"""
+	try:
+		return read()
+	except (frappe.PermissionError, *extra):
+		frappe.clear_messages()
+		return {"no_access": True}
+
+
+def _need_read(doctype: str):
+	if not _can_read(doctype):
+		raise frappe.PermissionError
+
+
+def _once(parents: list) -> list:
+	"""Each parent once: a child-table filter returns a parent for every matching child row."""
+	return list({p.name: p for p in parents}.values())
+
+
+def _rows_with_total(rows: list) -> dict:
+	return {"rows": rows, "total": flt(sum(r["amount"] for r in rows), 2)}
+
+
+def _paid_section(invoice: str) -> dict:
+	"""Payment Entries (submitted) that settle part of the invoice, with the amount each put on it."""
+	_need_read("Payment Entry")
+	parents = frappe.get_list(
+		"Payment Entry",
+		filters=[
+			["Payment Entry Reference", "reference_doctype", "=", "Sales Invoice"],
+			["Payment Entry Reference", "reference_name", "=", invoice],
+			["docstatus", "=", 1],
+		],
+		fields=["name", "posting_date"],
+		order_by="posting_date asc",
+		limit_page_length=MAX_ROWS,
+	)
+	rows = []
+	for parent in _once(parents):
+		doc = frappe.get_doc("Payment Entry", parent.name)
+		doc.check_permission("read")
+		amount = sum(
+			flt(ref.allocated_amount)
+			for ref in doc.get("references") or []
+			if ref.reference_doctype == "Sales Invoice" and ref.reference_name == invoice
+		)
+		rows.append({"payment_entry": doc.name, "amount": flt(amount, 2), "date": str(parent.posting_date)})
+	return _rows_with_total(rows)
+
+
+def _advances_section(doc) -> dict:
+	"""Advances already allocated on the invoice itself (its own child rows)."""
+	rows = [
+		{"payment_entry": row.reference_name, "amount": flt(row.allocated_amount, 2)}
+		for row in doc.get("advances") or []
+	]
+	return _rows_with_total(rows)
+
+
+def _credit_notes_section(invoice: str) -> dict:
+	_need_read("Sales Invoice")
+	notes = frappe.get_list(
+		"Sales Invoice",
+		filters={"is_return": 1, "return_against": invoice, "docstatus": 1},
+		fields=["name", "posting_date", "grand_total"],
+		order_by="posting_date asc",
+		limit_page_length=MAX_ROWS,
+	)
+	return _rows_with_total(
+		[
+			{"credit_note": n.name, "amount": flt(abs(flt(n.grand_total)), 2), "date": str(n.posting_date)}
+			for n in notes
+		]
+	)
+
+
+def _journal_section(invoice: str) -> dict:
+	"""Journal Entries (submitted) with a line against the invoice; the amount is credit less debit."""
+	_need_read("Journal Entry")
+	parents = frappe.get_list(
+		"Journal Entry",
+		filters=[
+			["Journal Entry Account", "reference_type", "=", "Sales Invoice"],
+			["Journal Entry Account", "reference_name", "=", invoice],
+			["docstatus", "=", 1],
+		],
+		fields=["name", "posting_date"],
+		order_by="posting_date asc",
+		limit_page_length=MAX_ROWS,
+	)
+	rows = []
+	for parent in _once(parents):
+		doc = frappe.get_doc("Journal Entry", parent.name)
+		doc.check_permission("read")
+		amount = sum(
+			flt(line.credit_in_account_currency) - flt(line.debit_in_account_currency)
+			for line in doc.get("accounts") or []
+			if line.reference_type == "Sales Invoice" and line.reference_name == invoice
+		)
+		rows.append({"journal_entry": doc.name, "amount": flt(amount, 2), "date": str(parent.posting_date)})
+	return _rows_with_total(rows)
+
+
+def _unallocated_advances(pairs: set) -> list:
+	"""Customer advances not yet put on any invoice: same customer and same company as the invoices."""
+	_need_read("Payment Entry")
+	found = {}
+	for customer, company in sorted(pairs):
+		rows = frappe.get_list(
+			"Payment Entry",
+			filters={
+				"party_type": "Customer",
+				"party": customer,
+				"company": company,
+				"payment_type": "Receive",
+				"docstatus": 1,
+				"unallocated_amount": (">", 0),
+			},
+			fields=["name", "unallocated_amount", "posting_date"],
+			order_by="posting_date asc",
+			limit_page_length=MAX_ROWS,
+		)
+		for row in rows:
+			found[row.name] = {
+				"payment_entry": row.name,
+				"unallocated_amount": flt(row.unallocated_amount, 2),
+				"posting_date": str(row.posting_date),
+			}
+	return list(found.values())[:MAX_ROWS]
+
+
+def _explain_invoice(doc, today) -> dict:
+	outstanding = flt(doc.outstanding_amount, 2)
+	days = max((today - getdate(doc.due_date)).days, 0) if doc.due_date and outstanding > 0 else 0
+	return {
+		"invoice": doc.name,
+		"customer": doc.customer,
+		"company": doc.company,
+		"grand_total": flt(doc.grand_total, 2),
+		"paid": _section(lambda: _paid_section(doc.name)),
+		"advances": _section(lambda: _advances_section(doc)),
+		"credit_notes": _section(lambda: _credit_notes_section(doc.name)),
+		"journal_entries": _section(lambda: _journal_section(doc.name)),
+		"outstanding": outstanding,
+		"due_date": str(doc.due_date) if doc.due_date else None,
+		"days_overdue": int(days),
+	}
+
+
+def why_outstanding(invoice: str | None = None, job: str | None = None) -> dict:
+	if bool(invoice) == bool(job):
+		raise ValueError("Give an invoice or a job.")
+	if money_hidden():
+		raise ValueError("Not available for your role")
+	if not _can_read("Sales Invoice"):
+		return NOT_PERMITTED
+	if invoice:
+		names = [invoice]
+	else:
+		names = frappe.get_list(
+			"Sales Invoice",
+			filters={"coach_job": job, "docstatus": 1, "is_return": 0},
+			pluck="name",
+			order_by="posting_date asc",
+			limit_page_length=MAX_ROWS,
+		)
+	today = getdate(nowdate())
+	explained, pairs = [], set()
+	for name in names:
+		if not frappe.db.exists("Sales Invoice", name) or not _can_read("Sales Invoice", name):
+			return NOT_PERMITTED
+		doc = frappe.get_doc("Sales Invoice", name)
+		if doc.docstatus != 1:
+			return {"error": "That invoice is not submitted."}
+		explained.append(_explain_invoice(doc, today))
+		pairs.add((doc.customer, doc.company))
+	return {
+		"invoices": explained,
+		"unallocated_advances": _section(lambda: _unallocated_advances(pairs)) if pairs else [],
+	}
+
+
+MY_DAY_ROWS = 5
+
+
+def _due_in_7_days(company: str | None, today) -> dict:
+	_need_read("Coach Job")
+	jobs = frappe.get_list(
+		"Coach Job",
+		filters=api.with_company(
+			{"status": "Open", "promised_date": ("between", (str(today), str(add_days(today, 7))))}, company
+		),
+		fields=["name", "title", "customer", "stage", "promised_date"],
+		order_by="promised_date asc",
+		limit_page_length=0,
+	)
+	rows = [{**job, "promised_date": str(job.promised_date)} for job in jobs]
+	return {"count": len(rows), "jobs": rows[:MY_DAY_ROWS]}
+
+
+def _by_stage(company: str | None) -> list:
+	_need_read("Coach Job")
+	rows = _count_by("Coach Job", "stage", api.with_company({"status": "Open"}, company))
+	return [{"stage": r["stage"], "count": r["count"]} for r in rows]
+
+
+def _qc_failed_7_days(today) -> dict:
+	_need_read("Quality Inspection")
+	rows = frappe.get_list(
+		"Quality Inspection",
+		filters={"status": "Rejected", "docstatus": ("!=", 2), "modified": (">=", str(add_days(today, -7)))},
+		fields=["name", "coach_job", "reference_name", "modified"],
+		order_by="modified desc",
+		limit_page_length=0,
+	)
+	rows = [{**r, "modified": str(r.modified)} for r in rows]
+	return {"count": len(rows), "rows": rows[:MY_DAY_ROWS]}
+
+
+def _to_collect(company: str | None, today) -> dict:
+	_need_read("Sales Invoice")
+	rows = api.unpaid_invoices(today=today, company=company)
+	top = sorted(rows, key=lambda r: r["outstanding"], reverse=True)
+	return {"count": len(rows), "rows": top[:MY_DAY_ROWS]}
+
+
+def my_day(company: str | None = None) -> dict:
+	company = company or None
+	today = getdate(nowdate())
+	late = _section(lambda: _late_rows(company, today))
+	if isinstance(late, list):
+		late = {"count": len(late), "jobs": late[:MY_DAY_ROWS]}
+	out = {
+		"date": str(today),
+		"company": company,
+		"late": late,
+		"due_7_days": _section(lambda: _due_in_7_days(company, today)),
+		"by_stage": _section(lambda: _by_stage(company), extra=(ValueError,)),
+		"qc_failed_7_days": _section(lambda: _qc_failed_7_days(today)),
+	}
+	if not money_hidden():
+		out["to_collect"] = _section(lambda: _to_collect(company, today))
+	return out
+
+
 _DATE = {"type": "string", "description": "YYYY-MM-DD"}
 _COMPANY = {
 	"type": "string",
@@ -297,5 +552,29 @@ register(
 		"Price of a Build Template: body price, GST and quote lines. Not for supervisors.",
 		{"type": "object", "properties": {"template": {"type": "string"}}, "required": ["template"]},
 		template_price,
+	)
+)
+register(
+	Tool(
+		"why_outstanding",
+		"Why money is still due on a job invoice: total, paid, advances, credit notes, journal entries, "
+		"outstanding, and customer advances not yet allocated. Not for supervisors.",
+		{
+			"type": "object",
+			"properties": {
+				"invoice": {"type": "string", "description": "A Sales Invoice number."},
+				"job": {"type": "string", "description": "A Coach Job; explains all its submitted invoices."},
+			},
+		},
+		why_outstanding,
+	)
+)
+register(
+	Tool(
+		"my_day",
+		"The user's day on demand: late jobs, deliveries due in 7 days, open jobs by stage, QC failures in "
+		"7 days, and money to collect (not for supervisors).",
+		{"type": "object", "properties": {"company": _COMPANY}},
+		my_day,
 	)
 )

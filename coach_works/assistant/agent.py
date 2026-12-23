@@ -56,12 +56,39 @@ def _links_from(tool: str, arguments, text: str) -> list:
 	if data is None or (isinstance(data, dict) and data.get("error")):
 		return []
 	links = []
-	if tool in DOCTYPE_TOOLS:
+	if tool == "global_search":
+		hits = data.get("results") if isinstance(data, dict) else None
+		for hit in hits or []:
+			if isinstance(hit, dict) and hit.get("doctype") and hit.get("name"):
+				links.append(
+					{
+						"doctype": str(hit["doctype"]),
+						"name": str(hit["name"]),
+						"label": _label(hit, hit["name"]),
+					}
+				)
+	elif tool == "my_day" and isinstance(data, dict):
+		picks = (("late", "jobs", JOB_DOCTYPE), ("due_7_days", "jobs", JOB_DOCTYPE))
+		picks += (("qc_failed_7_days", "rows", "Quality Inspection"),)
+		for key, rows_key, doctype in picks:
+			section = data.get(key)
+			for row in (section.get(rows_key) if isinstance(section, dict) else None) or []:
+				if isinstance(row, dict) and row.get("name"):
+					links.append(
+						{"doctype": doctype, "name": str(row["name"]), "label": _label(row, row["name"])}
+					)
+	elif tool in DOCTYPE_TOOLS:
 		doctype = arguments.get("doctype") if isinstance(arguments, dict) else None
 		if not doctype:
 			return []
 		# get_record links only the record itself, never its child rows
-		rows = [data] if tool == "get_record" and isinstance(data, dict) else _rows(data)
+		if tool == "get_record" and isinstance(data, dict):
+			rows = [data]
+		elif isinstance(data, dict) and isinstance(data.get("rows"), list):
+			# find_records with a left_out note: {"rows": [...], "left_out": [...]}
+			rows = [r for r in data["rows"] if isinstance(r, dict)]
+		else:
+			rows = _rows(data)
 		for row in rows:
 			if row.get("name"):
 				links.append(
@@ -101,6 +128,7 @@ def _out_of_time(started: float) -> bool:
 def answer(question: str, history: list[dict], context: dict | None) -> dict:
 	"""Answer a question as the session user. Provider errors propagate to the caller."""
 	started = monotonic()
+	tools.start_basis()
 	user = frappe.session.user
 	schemas = tools.schemas(user)
 	history = [m for m in (history or []) if m.get("role") in ("user", "assistant") and m.get("content")]
@@ -117,6 +145,7 @@ def answer(question: str, history: list[dict], context: dict | None) -> dict:
 			"tools_used": tools_used,
 			"guarded": guarded,
 			"tokens": tokens,
+			"basis": tools.collect_basis(),
 		}
 
 	result = providers.chat(thread, schemas)

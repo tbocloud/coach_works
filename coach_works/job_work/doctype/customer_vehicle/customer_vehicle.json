@@ -25,7 +25,8 @@
    "options": "Customer",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "vehicle_type",
@@ -47,7 +48,8 @@
    "fieldname": "chassis_no",
    "fieldtype": "Data",
    "label": "Chassis No",
-   "search_index": 1
+   "search_index": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "engine_no",
@@ -72,14 +74,16 @@
    "fieldname": "registration_no",
    "fieldtype": "Data",
    "label": "Registration No",
-   "read_only": 1
+   "read_only": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "title",
    "fieldtype": "Data",
    "label": "Title",
    "read_only": 1,
-   "hidden": 1
+   "hidden": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "registration_log",
@@ -90,7 +94,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-19 10:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Job Work",
  "name": "Customer Vehicle",

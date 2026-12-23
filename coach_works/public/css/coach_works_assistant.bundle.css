@@ -150,3 +150,12 @@ body.cw-assistant-on .dock-item[aria-label="Flow"] {
 		padding-right: 400px;
 	}
 }
+.cw-basis {
+	margin-top: 6px;
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+.cw-basis-open {
+	color: var(--text-muted);
+	text-decoration: underline;
+}

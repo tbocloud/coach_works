@@ -73,6 +73,43 @@ def after_migrate():
 	qc_templates.sync()
 	cockpit.after_migrate()
 	sidebars.apply()
+	rebuild_global_search()
+
+
+SEARCH_DOCTYPES = ["Coach Job", "Customer Vehicle", "Build Estimate", "Build Template"]
+
+
+def rebuild_global_search():
+	"""Index existing records of the searchable DocTypes once: only where __global_search has no row for it."""
+	from frappe.utils.global_search import rebuild_for_doctype
+
+	try:
+		sync_global_search_settings()
+	except Exception:
+		# a stale row naming a deleted DocType must not stop bench migrate
+		frappe.log_error(title="Coach Works global search settings")
+	table = frappe.qb.Table("__global_search")
+	for doctype in SEARCH_DOCTYPES:
+		try:
+			if not frappe.db.exists("DocType", doctype):
+				continue
+			indexed = frappe.qb.from_(table).select(table.name).where(table.doctype == doctype).limit(1).run()
+			if not indexed:
+				rebuild_for_doctype(doctype)
+		except Exception:
+			frappe.log_error(title="Coach Works global search settings")
+
+
+def sync_global_search_settings():
+	"""Frappe searches only the DocTypes listed in Global Search Settings, so add ours when missing."""
+	settings = frappe.get_single("Global Search Settings")
+	listed = {row.document_type for row in settings.allowed_in_global_search}
+	missing = [dt for dt in SEARCH_DOCTYPES if dt not in listed and frappe.db.exists("DocType", dt)]
+	if not missing:
+		return
+	for doctype in missing:
+		settings.append("allowed_in_global_search", {"document_type": doctype})
+	settings.save()
 
 
 def sync_workstation_capacity():

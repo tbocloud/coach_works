@@ -36,6 +36,7 @@ TEXTS = {
 		"I could not finish this answer. Please ask a shorter question.",
 		"ഈ ഉത്തരം പൂർത്തിയാക്കാൻ കഴിഞ്ഞില്ല. ചോദ്യം ചുരുക്കി ചോദിക്കാമോ?",
 	),
+	"my_day_chip": ("My day", "എന്റെ ഇന്ന്"),
 }
 
 

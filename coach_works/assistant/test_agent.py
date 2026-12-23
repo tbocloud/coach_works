@@ -168,6 +168,49 @@ class TestAgent(ERPNextTestSuite):
 		)
 		self.assertEqual([(l["doctype"], l["name"]) for l in result["links"]], [("Coach Job", "CJ-1")])
 
+	def test_find_records_links_from_both_shapes(self):
+		plain = json.dumps([{"name": "CJ-1"}, {"name": "CJ-2"}])
+		noted = json.dumps({"rows": [{"name": "CJ-1"}, {"name": "CJ-2"}], "left_out": ["x — not allowed"]})
+		for payload in (plain, noted):
+			result, _chat = self.run_agent(
+				[reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")],
+				tool_result=payload,
+			)
+			self.assertEqual([l["name"] for l in result["links"]], ["CJ-1", "CJ-2"])
+
+	def test_global_search_hits_become_links(self):
+		hits = {
+			"text": "kl07",
+			"results": [
+				{"doctype": "Customer Vehicle", "name": "CV-1", "title": "KL07 bus"},
+				{"doctype": "Customer", "name": "Acme"},
+			],
+			"note": None,
+		}
+		result, _chat = self.run_agent(
+			[reply(calls=[("global_search", {"text": "kl07"})]), reply("Done.")],
+			tool_result=json.dumps(hits),
+		)
+		self.assertEqual(
+			[(l["doctype"], l["name"]) for l in result["links"]],
+			[("Customer Vehicle", "CV-1"), ("Customer", "Acme")],
+		)
+
+	def test_my_day_links_jobs_and_inspections(self):
+		data = {
+			"late": {"count": 1, "jobs": [{"name": "CJ-1", "title": "Late bus"}]},
+			"due_7_days": {"count": 1, "jobs": [{"name": "CJ-2"}]},
+			"by_stage": [{"stage": "Paint", "count": 3}],
+			"qc_failed_7_days": {"count": 1, "rows": [{"name": "QI-1"}]},
+		}
+		result, _chat = self.run_agent(
+			[reply(calls=[("my_day", {})]), reply("Done.")], tool_result=json.dumps(data)
+		)
+		self.assertEqual(
+			[(l["doctype"], l["name"]) for l in result["links"]],
+			[("Coach Job", "CJ-1"), ("Coach Job", "CJ-2"), ("Quality Inspection", "QI-1")],
+		)
+
 	def test_links_capped_and_deduplicated(self):
 		rows = [{"name": f"CJ-{i}"} for i in (1, 1, 2, 3, 3, 4, 5, 6, 7)]
 		result, _chat = self.run_agent(
@@ -207,3 +250,23 @@ class TestAgent(ERPNextTestSuite):
 		self.assertIn(json.dumps(other), prompt)
 		self.assertIn(json.dumps("_Test Company"), prompt)
 		self.assertIn("`company`", prompt)
+
+
+class TestAgentBasis(ERPNextTestSuite):
+	def setUp(self):
+		setup_coach_settings()
+
+	def test_answer_returns_basis(self):
+		responses = [reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")]
+		with patch("coach_works.assistant.agent.providers.chat", side_effect=responses):
+			result = agent.answer("List jobs", [], None)
+		self.assertEqual(len(result["basis"]), 1)
+		self.assertEqual(result["basis"][0]["doctype"], "Coach Job")
+
+	def test_basis_reset_between_requests(self):
+		responses = [reply(calls=[("find_records", {"doctype": "Coach Job"})]), reply("Done.")]
+		with patch("coach_works.assistant.agent.providers.chat", side_effect=responses):
+			agent.answer("List jobs", [], None)
+		with patch("coach_works.assistant.agent.providers.chat", side_effect=[reply("Hello.")]):
+			result = agent.answer("Hi", [], None)
+		self.assertEqual(result["basis"], [])

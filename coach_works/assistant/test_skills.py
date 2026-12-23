@@ -3,14 +3,16 @@ from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
-from frappe.utils import add_days, get_first_day, nowdate
+from frappe.utils import add_days, flt, get_first_day, nowdate
 
 from coach_works import api
 from coach_works.assistant import tools
 from coach_works.services.production import get_start_plan, start_work
 from coach_works.tests.factory import (
+	COMPANY,
 	make_coach_job,
 	make_company,
+	make_customer,
 	make_ordered_job,
 	make_user,
 	setup_coach_settings,
@@ -35,7 +37,8 @@ class TestSkills(ERPNextTestSuite):
 	def test_skills_registered(self):
 		names = {s["function"]["name"] for s in tools.schemas()}
 		self.assertTrue(
-			{"job_status", "late_jobs", "deliveries", "balance_to_collect", "template_price"} <= names
+			{"job_status", "late_jobs", "deliveries", "balance_to_collect", "template_price", "my_day"}
+			<= names
 		)
 
 	def test_job_status_steps(self):
@@ -172,3 +175,223 @@ class TestSkills(ERPNextTestSuite):
 		schemas = {s["function"]["name"]: s["function"]["parameters"] for s in tools.schemas()}
 		for name in ("late_jobs", "deliveries", "balance_to_collect"):
 			self.assertIn("company", schemas[name]["properties"], name)
+
+	def _invoice(self, job=None, rate=1000, due_days=-5):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		si = create_sales_invoice(
+			customer=make_customer(), rate=rate, qty=1, do_not_save=True, update_stock=0
+		)
+		si.coach_job = job.name if job else None
+		si.set_posting_time = 1
+		si.posting_date = add_days(nowdate(), due_days - 10)
+		si.due_date = add_days(nowdate(), due_days)
+		si.insert()
+		si.submit()
+		return si
+
+	def _payment(self, invoice, amount):
+		from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+		pe = get_payment_entry(
+			"Sales Invoice", invoice.name, party_amount=amount, bank_account="_Test Bank - _TC"
+		)
+		pe.reference_no = "WHY-1"
+		pe.reference_date = nowdate()
+		pe.insert()
+		pe.submit()
+		return pe
+
+	def _advance(self, customer, company, amount):
+		pe = frappe.new_doc("Payment Entry")
+		pe.update(
+			{
+				"payment_type": "Receive",
+				"company": company,
+				"party_type": "Customer",
+				"party": customer,
+				"paid_amount": amount,
+				"received_amount": amount,
+				"reference_no": "ADV-WHY",
+				"reference_date": nowdate(),
+			}
+		)
+		pe.paid_to = frappe.db.get_value(
+			"Account", {"company": company, "account_type": "Bank", "is_group": 0}, "name"
+		) or frappe.db.get_value(
+			"Account", {"company": company, "account_type": "Cash", "is_group": 0}, "name"
+		)
+		pe.setup_party_account_field()
+		pe.set_missing_values()
+		pe.insert()
+		pe.submit()
+		return pe
+
+	def test_why_outstanding_explains_partial_payment(self):
+		job = make_coach_job()
+		si = self._invoice(job)
+		pe = self._payment(si, 400)
+		for data in (
+			self.call("why_outstanding", invoice=si.name),
+			self.call("why_outstanding", job=job.name),
+		):
+			(row,) = data["invoices"]
+			self.assertEqual(row["invoice"], si.name)
+			self.assertEqual(row["grand_total"], flt(si.grand_total, 2))
+			self.assertEqual(row["paid"]["total"], 400)
+			self.assertEqual([r["payment_entry"] for r in row["paid"]["rows"]], [pe.name])
+			self.assertEqual(row["outstanding"], flt(si.grand_total - 400, 2))
+			self.assertIsInstance(row["days_overdue"], int)
+			self.assertEqual(row["days_overdue"], 5)
+
+	def test_why_outstanding_argument_rules(self):
+		for kwargs in ({}, {"invoice": "A", "job": "B"}):
+			self.assertEqual(self.call("why_outstanding", **kwargs), {"error": "Give an invoice or a job."})
+
+	def test_unallocated_advance_listed(self):
+		other = make_company(OTHER, "_TCB")
+		job = make_coach_job()
+		si = self._invoice(job)
+		mine = self._advance(si.customer, COMPANY, 200)
+		elsewhere = self._advance(si.customer, other, 300)
+		listed = self.call("why_outstanding", invoice=si.name)["unallocated_advances"]
+		names = [a["payment_entry"] for a in listed]
+		self.assertIn(mine.name, names)
+		self.assertNotIn(elsewhere.name, names)
+		self.assertEqual(
+			next(a for a in listed if a["payment_entry"] == mine.name)["unallocated_amount"], 200
+		)
+
+	def _rejected_inspection(self, job, docstatus=0):
+		"""A Quality Inspection with status Rejected, written straight to the table.
+
+		The filter has no docstatus condition, and a draft avoids the readings and reference checks
+		that submitting would need.
+		"""
+		doc = frappe.new_doc("Quality Inspection")
+		doc.update(
+			{
+				"inspection_type": "In Process",
+				"reference_type": "Job Card",
+				"reference_name": "JC-TEST-QC",
+				"item_code": "_Test Item",
+				"sample_size": 1,
+				"inspected_by": "Administrator",
+				"status": "Rejected",
+				"coach_job": job.name,
+				"docstatus": docstatus,
+			}
+		)
+		doc.set_new_name()
+		doc.db_insert()
+		return doc.name
+
+	def test_my_day_sections(self):
+		before = self.call("my_day")
+		make_coach_job(promised_date=add_days(nowdate(), -1))
+		due = make_coach_job(promised_date=add_days(nowdate(), 3))
+		qi = self._rejected_inspection(due)
+		data = self.call("my_day")
+		self.assertEqual(data["late"]["count"], before["late"]["count"] + 1)
+		self.assertEqual(data["due_7_days"]["count"], before["due_7_days"]["count"] + 1)
+		self.assertEqual(data["qc_failed_7_days"]["count"], before["qc_failed_7_days"]["count"] + 1)
+		self.assertIn(qi, [r["name"] for r in data["qc_failed_7_days"]["rows"]])
+		self.assertEqual(
+			sum(r["count"] for r in data["by_stage"]),
+			frappe.db.count("Coach Job", {"status": "Open"}),
+		)
+		self.assertIn("to_collect", data)
+		self.assertEqual(data["date"], nowdate())
+
+	def test_my_day_ignores_cancelled_inspections(self):
+		before = self.call("my_day")["qc_failed_7_days"]["count"]
+		job = make_coach_job(promised_date=add_days(nowdate(), 3))
+		cancelled = self._rejected_inspection(job, docstatus=2)
+		data = self.call("my_day")["qc_failed_7_days"]
+		self.assertEqual(data["count"], before)
+		self.assertNotIn(cancelled, [r["name"] for r in data["rows"]])
+
+	def test_my_day_by_stage_degrades_on_unreadable_field(self):
+		from coach_works.assistant.skills import coach_works as skill
+
+		with patch.object(skill, "_count_by", side_effect=ValueError("Cannot group by stage")):
+			data = self.call("my_day")
+		self.assertEqual(data["by_stage"], {"no_access": True})
+		self.assertIn("count", data["late"])
+
+	def test_my_day_degrades_per_section(self):
+		role = "Test Job Only Viewer"
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": "Coach Job",
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": role,
+				"permlevel": 0,
+				"read": 1,
+			}
+		).insert()
+		frappe.clear_cache(doctype="Coach Job")
+		make_coach_job(promised_date=add_days(nowdate(), -1))
+		self.as_user(make_user("ai.jobonly@example.com", [role]))
+		data = self.call("my_day")
+		self.assertEqual(data["qc_failed_7_days"], {"no_access": True})
+		self.assertGreaterEqual(data["late"]["count"], 1)
+		self.assertIn("count", data["due_7_days"])
+		self.assertIsInstance(data["by_stage"], list)
+
+	def test_my_day_no_money_for_supervisor(self):
+		make_coach_job(promised_date=add_days(nowdate(), -1))
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		data = self.call("my_day")
+		self.assertNotIn("to_collect", data)
+		self.assertGreaterEqual(data["late"]["count"], 1)
+
+	def test_section_without_access_degrades(self):
+		role = "Test Invoice Viewer"
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": "Sales Invoice",
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": role,
+				"permlevel": 0,
+				"read": 1,
+			}
+		).insert()
+		frappe.clear_cache(doctype="Sales Invoice")
+		si = self._invoice(make_coach_job())
+		self._payment(si, 400)
+		self.as_user(make_user("ai.invoice.viewer@example.com", [role]))
+		row = self.call("why_outstanding", invoice=si.name)["invoices"][0]
+		self.assertEqual(row["paid"], {"no_access": True})
+		self.assertEqual(row["journal_entries"], {"no_access": True})
+		self.assertEqual(row["outstanding"], flt(si.grand_total - 400, 2))
+		self.assertIn("rows", row["credit_notes"])
+
+	def test_why_outstanding_hidden_for_supervisor(self):
+		si = self._invoice(make_coach_job())
+		self.as_user(make_user("ai.sup@example.com", ["Coach Supervisor"]))
+		self.assertEqual(
+			self.call("why_outstanding", invoice=si.name), {"error": "Not available for your role"}
+		)
+
+	def test_payment_listed_once_when_the_filter_returns_it_twice(self):
+		si = self._invoice(make_coach_job())
+		pe = self._payment(si, 400)
+		real = frappe.get_list
+
+		def doubled(doctype, *args, **kwargs):
+			rows = real(doctype, *args, **kwargs)
+			return rows + rows if doctype == "Payment Entry" and kwargs.get("filters") else rows
+
+		with patch("frappe.get_list", side_effect=doubled):
+			row = self.call("why_outstanding", invoice=si.name)["invoices"][0]
+		self.assertEqual([r["payment_entry"] for r in row["paid"]["rows"]], [pe.name])
+		self.assertEqual(row["paid"]["total"], 400)
