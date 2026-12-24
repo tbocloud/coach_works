@@ -27,13 +27,19 @@ def scoped_card(job_card: str):
 	return card
 
 
-def _scoped_once(client_id: str, action: str, job_card: str, fn) -> dict:
-	"""`once` for a card within scope. A resend of this user's own tap gets the stored result without
-	a new scope check: the first run may have taken the card out of scope (finish submits it)."""
+def replayable_once(client_id: str, action: str, job_card: str | None, before, fn) -> dict:
+	"""`once`, with `before` (the scope check, and writes that must survive a refusal) run only on a
+	first tap. A resend of this user's own tap gets the stored result without them: the first run may
+	have taken the record out of scope or out of draft (finish and QC submit do)."""
 	user, _employee = _supervisor()
 	if not frappe.db.exists("Worker App Action", {"client_id": canonical_id(client_id), "user": user}):
-		scoped_card(job_card)
+		before()
 	return once(client_id, action, job_card, fn)
+
+
+def _scoped_once(client_id: str, action: str, job_card: str, fn) -> dict:
+	"""`replayable_once` for a card within scope."""
+	return replayable_once(client_id, action, job_card, lambda: scoped_card(job_card), fn)
 
 
 def _lines(rows: list[dict]) -> list[dict]:

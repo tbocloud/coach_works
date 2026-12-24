@@ -1,0 +1,220 @@
+import io
+from unittest.mock import patch
+
+import frappe
+from erpnext.tests.utils import ERPNextTestSuite
+from PIL import Image
+from werkzeug.test import EnvironBuilder
+
+from coach_works.services import test_quality
+from coach_works.setup.roles import sync_permissions, sync_roles
+from coach_works.tests.factory import make_worker
+from coach_works.worker_app import qc
+from coach_works.worker_app.test_api import new_id
+from coach_works.worker_app.test_supervisor_actions import NOT_YOURS
+
+ELECTRICAL_POINT = test_quality.ELECTRICAL_POINT
+ELECTRICAL_SECTION = "D. Electrical Systems"
+
+
+def photo_request():
+	buffer = io.BytesIO()
+	Image.new("RGB", (4, 4), "red").save(buffer, "PNG")
+	return EnvironBuilder(
+		method="POST", data={"file": (io.BytesIO(buffer.getvalue()), "photo.png", "image/png")}
+	).get_request()
+
+
+class TestWorkerQc(ERPNextTestSuite):
+	# the module is imported, not the class, so its tests are not collected twice
+	to_quality_check = test_quality.TestQualityInspection.to_quality_check
+
+	def setUp(self):
+		sync_roles()
+		test_quality.TestQualityInspection.setUp(self)
+		sync_permissions()
+		self.addCleanup(frappe.set_user, "Administrator")
+		# the same Employee as the job's supervisor, now with a login
+		self.boss_user, _boss = make_worker("Coach QC Supervisor", ["Coach Supervisor"])
+		self.to_quality_check()
+		frappe.set_user(self.boss_user)
+
+	def listed(self):
+		return next(row for row in qc.qc_jobs()["jobs"] if row["job"] == self.job.name)
+
+	def open(self):
+		return qc.open_qc(self.job.name)
+
+	def points(self, opened) -> dict:
+		return {point["point"]: point for section in opened["sections"] for point in section["points"]}
+
+	def marks(self, opened, not_ok=(), blank=()) -> list:
+		marks = []
+		for name, point in self.points(opened).items():
+			status = "" if name in blank else "NOT OK" if name in not_ok else "OK"
+			marks.append({"reading": point["reading"], "status": status})
+		return marks
+
+	def inspection(self, opened):
+		return frappe.get_doc("Quality Inspection", opened["inspection"])
+
+	def status_of(self, opened, parameter):
+		return next(row for row in self.inspection(opened).readings if row.specification == parameter).status
+
+	def comments(self) -> int:
+		return frappe.db.count(
+			"Comment",
+			{"reference_doctype": "Coach Job", "reference_name": self.job.name, "comment_type": "Comment"},
+		)
+
+	def stage(self) -> str:
+		return frappe.db.get_value("Coach Job", self.job.name, "stage")
+
+	def test_qc_jobs_lists_quality_check_jobs_without_creating_drafts(self):
+		row = self.listed()
+		self.assertEqual((row["inspection"], row["marked"], row["total"]), (None, None, None))
+		self.assertTrue(row["vehicle"])
+		self.assertEqual(frappe.db.count("Quality Inspection", {"coach_job": self.job.name}), 0)
+
+		opened = self.open()
+		row = self.listed()
+		self.assertEqual((row["inspection"], row["marked"], row["total"]), (opened["inspection"], 0, 54))
+		point = self.points(opened)[ELECTRICAL_POINT]
+		qc.save_qc(opened["inspection"], [{"reading": point["reading"], "status": "OK"}], new_id())
+		self.assertEqual(self.listed()["marked"], 1)
+
+	def test_open_qc_groups_points_by_section(self):
+		opened = self.open()
+		self.assertEqual(set(opened), {"inspection", "job", "vehicle", "sections"})
+		sections = [section["section"] for section in opened["sections"]]
+		self.assertEqual(sections, sorted(sections))
+		self.assertEqual(len(sections), len(set(sections)))
+		self.assertIn(ELECTRICAL_SECTION, sections)
+		electrical = opened["sections"][sections.index(ELECTRICAL_SECTION)]
+		self.assertIn(ELECTRICAL_POINT, [point["point"] for point in electrical["points"]])
+		points = self.points(opened)
+		self.assertEqual(len(points), 54)
+		for point in points.values():
+			self.assertEqual(set(point), {"reading", "point", "status", "photo"})
+			self.assertEqual((point["status"], point["photo"]), ("", None))
+		# opened again: the same draft, with its marks
+		qc.save_qc(opened["inspection"], self.marks(opened), new_id())
+		again = self.open()
+		self.assertEqual(again["inspection"], opened["inspection"])
+		self.assertEqual({point["status"] for point in self.points(again).values()}, {"OK"})
+
+	def test_save_qc_sets_statuses_and_clears_photo_on_ok(self):
+		opened = self.open()
+		reading = self.points(opened)[ELECTRICAL_POINT]["reading"]
+		saved = qc.save_qc(opened["inspection"], [{"reading": reading, "status": "NOT OK"}], new_id())
+		self.assertEqual(saved, {"ok": True, "saved": 1})
+		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT), "Rejected")
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			photo = qc.attach_qc_photo(opened["inspection"], reading)["photo"]
+		# a blank mark changes nothing
+		qc.save_qc(opened["inspection"], [{"reading": reading, "status": ""}], new_id())
+		self.assertEqual(self.points(self.open())[ELECTRICAL_POINT]["photo"], photo)
+		qc.save_qc(opened["inspection"], [{"reading": reading, "status": "OK"}], new_id())
+		point = self.points(self.open())[ELECTRICAL_POINT]
+		self.assertEqual((point["status"], point["photo"]), ("OK", None))
+
+		unknown = qc.save_qc(opened["inspection"], [{"reading": "nope", "status": "OK"}], new_id())
+		self.assertTrue(unknown["refused"])
+		self.assertEqual(unknown["reason"], "This point is not on this checklist. Open the checklist again.")
+
+	def test_submit_pass_with_not_ok_is_refused_marks_kept(self):
+		opened = self.open()
+		marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
+		result = qc.submit_qc(opened["inspection"], marks, "PASS", new_id())
+		self.assertFalse(result["ok"])
+		self.assertIn("is NOT OK, so the result cannot be PASS.", result["reason"])
+		self.assertEqual(self.inspection(opened).docstatus, 0)
+		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT), "Rejected")
+		self.assertEqual(self.listed()["marked"], 54)
+		self.assertEqual(self.stage(), "Quality Check")
+
+	def test_submit_fail_tags_people_and_sets_approver(self):
+		opened = self.open()
+		marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
+		result = qc.submit_qc(opened["inspection"], marks, "FAIL", new_id())
+		self.assertEqual(result, {"ok": True, "status": "Rejected", "result": "FAIL"})
+		qi = self.inspection(opened)
+		self.assertEqual((qi.docstatus, qi.qc_approved_by), (1, self.supervisor))
+		row = next(row for row in qi.readings if row.specification == ELECTRICAL_POINT)
+		self.assertIn("Coach QC Electrician", row.responsible_employees)
+		self.assertEqual(self.stage(), "Quality Check")
+		# a submitted inspection takes no more marks
+		refused = qc.save_qc(opened["inspection"], marks, new_id())
+		self.assertEqual(refused["reason"], "This Quality Check is already submitted.")
+
+	def test_submit_pass_moves_job_to_ready(self):
+		opened = self.open()
+		result = qc.submit_qc(opened["inspection"], self.marks(opened), "PASS", new_id())
+		self.assertEqual(result, {"ok": True, "status": "Accepted", "result": "PASS"})
+		self.assertEqual(self.stage(), "Ready")
+
+	def test_submit_refuses_blank_points(self):
+		opened = self.open()
+		marks = self.marks(opened, blank=[ELECTRICAL_POINT])
+		result = qc.submit_qc(opened["inspection"], marks, "PASS", new_id())
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], "Mark every point first.")
+		self.assertEqual(self.inspection(opened).docstatus, 0)
+		self.assertEqual(self.listed()["marked"], 53)
+
+	def test_attach_qc_photo_on_not_ok_only(self):
+		opened = self.open()
+		reading = self.points(opened)[ELECTRICAL_POINT]["reading"]
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			with self.assertRaises(frappe.ValidationError):
+				qc.attach_qc_photo(opened["inspection"], reading)
+			qc.save_qc(opened["inspection"], [{"reading": reading, "status": "NOT OK"}], new_id())
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			photo = qc.attach_qc_photo(opened["inspection"], reading)["photo"]
+		self.assertTrue(photo.startswith("/private/files/"))
+		self.assertEqual(self.points(self.open())[ELECTRICAL_POINT]["photo"], photo)
+		files = frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": "Quality Inspection", "attached_to_name": opened["inspection"]},
+			fields=["is_private", "file_url"],
+		)
+		self.assertEqual([(f.is_private, f.file_url) for f in files], [(1, photo)])
+
+	def test_qc_refuses_other_supervisors_job(self):
+		opened = self.open()
+		reading = self.points(opened)[ELECTRICAL_POINT]["reading"]
+		marks = self.marks(opened)
+		frappe.set_user("Administrator")
+		other_user, _other = make_worker("Coach Test Qc Other Boss", ["Coach Supervisor"])
+		frappe.set_user(other_user)
+		self.assertNotIn(self.job.name, [row["job"] for row in qc.qc_jobs()["jobs"]])
+		for call in (
+			lambda: qc.open_qc(self.job.name),
+			lambda: qc.save_qc(opened["inspection"], marks, new_id()),
+			lambda: qc.submit_qc(opened["inspection"], marks, "PASS", new_id()),
+			lambda: qc.attach_qc_photo(opened["inspection"], reading),
+		):
+			with self.assertRaises(frappe.PermissionError) as caught:
+				call()
+			self.assertIn(NOT_YOURS, str(caught.exception))
+		self.assertEqual(self.inspection(opened).docstatus, 0)
+		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT) or "", "")
+
+	def test_qc_resend_submit_once(self):
+		opened = self.open()
+		marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
+		client_id = new_id()
+		first = qc.submit_qc(opened["inspection"], marks, "FAIL", client_id)
+		self.assertTrue(first["ok"], first)
+
+		def counts():
+			return (
+				frappe.db.count("Quality Inspection", {"coach_job": self.job.name}),
+				frappe.db.count("Worker App Action", {"user": self.boss_user}),
+				self.comments(),
+				str(self.inspection(opened).modified),
+			)
+
+		before = counts()
+		self.assertEqual(qc.submit_qc(opened["inspection"], marks, "FAIL", client_id), first)
+		self.assertEqual(counts(), before)
