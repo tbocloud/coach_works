@@ -141,6 +141,8 @@ export class CallError extends Error {
 		super(message || kind);
 		// "network" | "server" | "auth" | "refused", and from callOnline "offline" | "unknown"
 		this.kind = kind;
+		// the server's own words, when it sent any
+		this.text = message || null;
 		this.status = status;
 	}
 }
@@ -228,12 +230,22 @@ export function login(phone, pin) {
 
 // ---------- online only: stock moves, place, finish, QC ----------
 
+async function callInTime(method, args) {
+	const abort = new AbortController();
+	const timer = setTimeout(() => abort.abort(), ONLINE_TIMEOUT_MS);
+	try {
+		return await call(method, args, { signal: abort.signal });
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 // Only a logged-in user may ask who they are, so this tells a lost session from a 403 that
 // refuses the record ("This job is not yours.")
 async function sessionIsGone(error) {
 	if (error.status !== FORBIDDEN) return true;
 	try {
-		await call("logged_user");
+		await callInTime("logged_user");
 		return false;
 	} catch (e) {
 		return e.kind === "auth";
@@ -241,19 +253,15 @@ async function sessionIsGone(error) {
 }
 
 async function postOnline(method, args) {
-	const abort = new AbortController();
-	const timer = setTimeout(() => abort.abort(), ONLINE_TIMEOUT_MS);
 	try {
-		return await call(method, args, { signal: abort.signal });
+		return await callInTime(method, args);
 	} catch (error) {
 		if (error.kind !== "auth") throw error;
 		if (!(await sessionIsGone(error))) {
-			throw new CallError("refused", error.message, error.status);
+			throw new CallError("refused", error.text || serverErrorText(), error.status);
 		}
 		config.onAuthLost();
 		throw new CallError("auth", config.text("login_again"), error.status);
-	} finally {
-		clearTimeout(timer);
 	}
 }
 
@@ -270,15 +278,41 @@ function refuseOffline() {
 // message can be shown as it is.
 export async function readOnline(method, args) {
 	refuseOffline();
+	let answer;
 	try {
-		return await postOnline(method, args);
+		answer = await postOnline(method, args);
 	} catch (error) {
 		throw error.kind === "network" ? needsNetwork("network") : error;
 	}
+	// the answer was cut off on its way, or did not come from our server
+	if (answer === null || answer === undefined) throw needsNetwork("network");
+	return answer;
 }
 
-// The ids of taps with no answer yet: "method|card" -> (what was sent -> client_id)
+// Is work on this card still waiting on this phone to be sent (Start, Stop, logged work, photos)?
+export async function hasUnsent(jobCard) {
+	let rows;
+	try {
+		rows = await store.queueAll();
+	} catch (e) {
+		// this phone cannot keep a queue, so nothing waits in it
+		return false;
+	}
+	return rows.some(
+		(row) =>
+			row.status === "waiting" &&
+			// a photo kept by an older version of the page does not say its card: it may be this one
+			(row.method === "attach_photo"
+				? !row.job_card || row.job_card === jobCard
+				: row.args.job_card === jobCard)
+	);
+}
+
+// The ids of taps with no answer yet: "action|card" -> (what was sent -> client_id)
 const unanswered = new Map();
+// Issue and return undo each other, so they share one place there: once either is done, the same
+// quantities again are a new action.
+const SCOPE_OF = { return_items: "issue" };
 
 // Send a stock move or state change now; it is never queued.
 //
@@ -290,19 +324,22 @@ const unanswered = new Map();
 // - "unknown": no answer came after several tries, so it may or may not be done.
 //
 // Every try of one tap carries the same client_id, so the server does it once. The id is kept
-// until an answer comes: after "unknown", the next tap that sends the same thing reuses it.
+// until an answer comes: after "unknown", the next tap that sends the same thing reuses it. A
+// refusal says nothing about other taps, so it ends its own id only. Once an action is done, the
+// older ids of its card (or inspection) end too: what is sent after it is a new action.
 // `basis` is what the person was looking at (the quantities, the current place). When that has
 // changed since, the earlier tap did go through and the same args mean a new action.
 export async function callOnline(method, args, { basis = null } = {}) {
 	refuseOffline();
-	const scope = `${method}|${args.job_card || args.inspection || ""}`;
-	const payload = JSON.stringify([args, basis]);
+	const scope = `${SCOPE_OF[method] || method}|${args.job_card || args.inspection || ""}`;
+	const payload = JSON.stringify([method, args, basis]);
 	const ids = unanswered.get(scope) || new Map();
 	unanswered.set(scope, ids);
 	// an earlier send may have reached the server and still be running there
 	let mayBeRunning = ids.has(payload);
 	const clientId = ids.get(payload) || newId();
 	ids.set(payload, clientId);
+	let serverText = "";
 
 	for (let tries = 0; ; tries++) {
 		try {
@@ -319,12 +356,14 @@ export async function callOnline(method, args, { basis = null } = {}) {
 			// a plain 500 was rolled back by the server; but a resend may get one only because it
 			// waited too long for the first send, and a gateway's 502-504 says nothing about it
 			const answered = error.kind === "refused" || (error.status === 500 && !mayBeRunning);
-			if (answered) unanswered.delete(scope);
+			if (answered) ids.delete(payload);
 			if (answered || error.kind === "auth") throw error;
+			serverText = error.status === 500 ? error.message : "";
 		}
 		mayBeRunning = true;
 		if (tries >= ONLINE_WAITS_MS.length) {
-			throw new CallError("unknown", config.text("result_unknown"));
+			const lines = [serverText, config.text("result_unknown")];
+			throw new CallError("unknown", lines.filter(Boolean).join("\n"));
 		}
 		await new Promise((resolve) => setTimeout(resolve, ONLINE_WAITS_MS[tries]));
 	}
@@ -373,6 +412,7 @@ function makeRows(method, args, extra) {
 			method: "attach_photo",
 			args: { stop_client_id: row.args.client_id },
 			photo: extra.photo,
+			job_card: row.args.job_card,
 			label: row.label,
 			status: "waiting",
 			reason: null,

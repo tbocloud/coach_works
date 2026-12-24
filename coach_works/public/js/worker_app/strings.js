@@ -97,6 +97,8 @@ export const STRINGS = {
 		no_other_place: "മാറ്റാൻ വേറെ സ്ഥലം ഇല്ല.",
 		finish: "തീർക്കുക",
 		finish_confirm: "{vehicle} — {operation} തീർക്കട്ടെ? ഈ കാർഡിൽ ഓടുന്ന ടൈമറുകൾ നിർത്തും.",
+		unsent_on_card:
+			"ഈ കാർഡിലെ കുറച്ച് ജോലി ഇനിയും അയച്ചിട്ടില്ല. അത് അയക്കുന്നത് വരെ കാത്തിരിക്കുക, എന്നിട്ട് തീർക്കുക.",
 	},
 	en: {
 		hello: "Hello, {name}",
@@ -194,6 +196,8 @@ export const STRINGS = {
 		finish: "Finish",
 		finish_confirm:
 			"Finish {operation} for {vehicle}? Running timers on this card will be stopped.",
+		unsent_on_card:
+			"Some work on this card is not sent yet. Wait until it is sent, then finish.",
 	},
 };
 

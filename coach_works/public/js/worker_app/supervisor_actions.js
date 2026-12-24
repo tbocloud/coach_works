@@ -43,9 +43,11 @@ function actionSheet(title) {
 		closeButton: (text = t("close")) =>
 			h("button", { type: "button", class: "cwp-btn cwp-btn-plain", onclick: close }, text),
 		// The answer of a fresh read, or null with the reason and a Refresh button on the sheet.
-		// `before` is shown above the reason.
+		// `before` is shown meanwhile, and above the reason. A read changes nothing, so the sheet
+		// can be closed while it runs.
 		async read(method, args, retry, before = null) {
-			busy(true);
+			draw(before, this.closeButton());
+			wait.textContent = t("please_wait");
 			try {
 				return await queue.readOnline(method, args);
 			} catch (error) {
@@ -62,14 +64,20 @@ function actionSheet(title) {
 				);
 				return null;
 			} finally {
-				busy(false);
+				wait.textContent = "";
 			}
 		},
-		// True once the server says it is done; otherwise its text goes to `problem`
-		async run(method, args, basis, problem) {
+		// True once the server says it is done; otherwise its text goes to `problem`.
+		// `hold` may resolve with a text that says why nothing can be sent now.
+		async run(method, args, basis, problem, hold = async () => null) {
 			busy(true);
 			problem.textContent = "";
 			try {
+				const reason = await hold();
+				if (reason) {
+					problem.textContent = reason;
+					return false;
+				}
 				await queue.callOnline(method, args, { basis });
 			} catch (error) {
 				if (error.kind === "auth") close();
@@ -163,7 +171,7 @@ function materialList(sheet, card, { method, title, empty, rows, ticked, done, r
 			job_card: card.job_card,
 			rows: picked.map((line) => ({
 				item_code: line.row.item_code,
-				qty: Number(line.qty.value),
+				qty: pickedQty(line.row, line.qty.value),
 			})),
 		};
 		if (await sheet.run(method, args, rows, problem)) reload(method);
@@ -191,6 +199,18 @@ function itemName(row) {
 	return row.item_name || row.item_code;
 }
 
+// 0.3000000000000007 is shown as 0.3; a quantity too small for 3 decimals is shown as it is
+export function shownQty(qty) {
+	return Number(Number(qty).toFixed(3)) || Number(qty);
+}
+
+// What the box says. Left as it was shown, it means the server's exact quantity, so rounding never
+// asks for more than there is and leaves no crumbs behind.
+export function pickedQty(row, text) {
+	const typed = Number(text);
+	return typed === shownQty(row.qty) ? row.qty : typed;
+}
+
 function materialLine(row, ticked) {
 	const name = itemName(row);
 	const tick = h("input", { type: "checkbox", checked: ticked });
@@ -200,7 +220,7 @@ function materialLine(row, ticked) {
 		inputmode: "decimal",
 		step: "any",
 		min: 0,
-		value: String(row.qty),
+		value: String(shownQty(row.qty)),
 		"aria-label": `${t("quantity")}: ${name}`,
 		// typing a quantity means this item is wanted
 		oninput: () => {
@@ -218,7 +238,7 @@ function materialLine(row, ticked) {
 				"span",
 				null,
 				name,
-				h("span", { class: "cwp-material-qty" }, `${row.qty} ${row.uom || ""}`)
+				h("span", { class: "cwp-material-qty" }, `${shownQty(row.qty)} ${row.uom || ""}`)
 			)
 		),
 		qty
@@ -284,6 +304,12 @@ function openPlaceSheet(card) {
 function openFinishSheet(card) {
 	const sheet = actionSheet(`${t("finish")} · ${cardLabel(card)}`);
 	const problem = problemText();
+	// the server takes no work for a finished card, so work still on this phone goes first
+	const unsentWork = async () => {
+		if (!(await queue.hasUnsent(card.job_card))) return null;
+		queue.flush();
+		return t("unsent_on_card");
+	};
 	sheet.draw(
 		h(
 			"p",
@@ -298,7 +324,8 @@ function openFinishSheet(card) {
 				class: "cwp-btn cwp-btn-primary",
 				onclick: async () => {
 					const args = { job_card: card.job_card };
-					if (await sheet.run("finish", args, null, problem)) sheet.showDone();
+					if (await sheet.run("finish", args, null, problem, unsentWork))
+						sheet.showDone();
 				},
 			},
 			t("yes")

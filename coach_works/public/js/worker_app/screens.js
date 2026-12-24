@@ -88,10 +88,6 @@ function actionName(method) {
 			// as the server names them, in the list of refused actions
 			log: t("action_log"),
 			photo: t("action_photo"),
-			issue: t("issue"),
-			return: t("return_items"),
-			place: t("change_place_title"),
-			finish: t("finish"),
 		}[method] || method
 	);
 }

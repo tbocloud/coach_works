@@ -26,6 +26,9 @@ from coach_works.worker_app.queue import once, site_time
 
 ALL_CARDS_ROLES = {"Coach Manager", "System Manager"}
 REFUSED_DAYS = 7
+# the actions the phone queues: their refusal comes later, when the person may have walked away.
+# The others need the network and show their refusal on the screen at once.
+QUEUED_ACTIONS = ("start", "stop", "log", "photo")
 
 
 def _supervisor() -> tuple[str, str]:
@@ -79,7 +82,7 @@ def _card_logs(job_cards: list[str]) -> dict[str, list]:
 @frappe.whitelist(methods=["POST"])
 def supervisor_cards() -> dict:
 	"""The open cards of the supervisor's jobs by place, who is on them, the workers the supervisor
-	may log for, and the workers' refused actions of the last 7 days on these cards. Only the cards
+	may log for, and the refused actions the phone had queued (last 7 days) on these cards. Only the cards
 	and workers of the supervisor's own company (their Employee's company) are listed."""
 	_user, employee = _supervisor()
 	company = frappe.db.get_value("Employee", employee, "company")
@@ -139,6 +142,7 @@ def supervisor_cards() -> dict:
 			"Worker App Action",
 			filters={
 				"status": "refused",
+				"action": ["in", QUEUED_ACTIONS],
 				"job_card": ["in", names],
 				"creation": [">=", add_days(now_datetime(), -REFUSED_DAYS)],
 			},

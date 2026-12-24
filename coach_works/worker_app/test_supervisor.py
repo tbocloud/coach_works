@@ -214,6 +214,27 @@ class TestSupervisorApi(ERPNextTestSuite):
 		self.assertEqual(row["reason"], _("First finish {0}.").format("Fabrication"))
 		self.assertTrue(row["creation"])
 
+	def test_refused_list_holds_only_queued_actions(self):
+		queued = {"start", "stop", "log", "photo"}
+		online = {"issue", "return", "place", "finish", "qc_save", "qc_submit"}
+		ids = {}
+		for action in sorted(queued | online):
+			ids[action] = new_id()
+			frappe.get_doc(
+				{
+					"doctype": "Worker App Action",
+					"client_id": ids[action],
+					"user": self.boss_user,
+					"employee": self.boss,
+					"action": action,
+					"job_card": self.card_a,
+					"status": "refused",
+					"reason": "Test reason",
+				}
+			).insert(ignore_permissions=True)
+		listed = {row["client_id"]: row["action"] for row in self.cards_of(self.boss_user)["refused"]}
+		self.assertEqual({action for action, client_id in ids.items() if client_id in listed}, queued)
+
 	def test_end_before_start_refused(self):
 		result = self.log(self.card_a, 30, 60)
 		self.assertFalse(result["ok"])
