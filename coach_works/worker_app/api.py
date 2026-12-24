@@ -388,7 +388,7 @@ def _photo_upload() -> bytes:
 
 @frappe.whitelist(methods=["POST"])
 def attach_photo(stop_client_id: str) -> dict:
-	"""Attach a photo to the time log closed by the stop action `stop_client_id`."""
+	"""Attach a photo to the time log of the user's own `stop` or `log` action `stop_client_id`."""
 	user, _employee = _app_user()
 	stop_client_id = canonical_id(stop_client_id)
 	stop_action = frappe.db.get_value(
@@ -402,7 +402,7 @@ def attach_photo(stop_client_id: str) -> dict:
 		if not stop_action or stop_action.user != user:
 			frappe.throw(_("This action could not be found."))
 		log = json.loads(stop_action.result or "{}").get("log")
-		if stop_action.action != "stop" or stop_action.status != "done" or not log:
+		if stop_action.action not in ("stop", "log") or stop_action.status != "done" or not log:
 			frappe.throw(_("This photo has no stopped job to go with it."))
 		content = _photo_upload()
 		card = _open_card(stop_action.job_card)

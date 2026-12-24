@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
@@ -12,6 +13,7 @@ from coach_works.setup.roles import sync_permissions, sync_roles
 from coach_works.tests.factory import COMPANY, make_ordered_job, make_worker, setup_coach_settings
 from coach_works.worker_app import api, supervisor
 from coach_works.worker_app.test_api import MONEY_WORDS, all_keys, iso_z, job_cards, new_id, phone_times
+from coach_works.worker_app.test_qc import photo_request
 
 OTHER_COMPANY = "_Test Coach Other Company"
 
@@ -154,6 +156,29 @@ class TestSupervisorApi(ERPNextTestSuite):
 		self.assertEqual(self.log(self.card_a, 60, 30, work_done="Welding", client_id=client_id), result)
 		self.assertEqual(len(self.rows(self.card_a)), 1)
 		self.assertEqual(frappe.db.get_value("Worker App Action", client_id, "action"), "log")
+
+	def test_log_photo_sets_row_photo(self):
+		client_id = new_id()
+		self.assertTrue(self.log(self.card_a, 60, 30, client_id=client_id)["ok"])
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			result = api.attach_photo(client_id)
+		self.assertTrue(result["ok"], result)
+		(row,) = self.rows(self.card_a)
+		self.assertTrue(row.photo.startswith("/private/files/"))
+		self.assertEqual(result["photo"], row.photo)
+		self.assertEqual(row.logged_by, self.boss_user)
+
+	def test_log_photo_of_other_user_refused(self):
+		client_id = new_id()
+		self.assertTrue(self.log(self.card_a, 60, 30, client_id=client_id)["ok"])
+		# the worker the row belongs to did not make the log action
+		frappe.set_user(self.worker_user)
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			result = api.attach_photo(client_id)
+		self.assertFalse(result["ok"])
+		self.assertEqual(result["reason"], _("This action could not be found."))
+		(row,) = self.rows(self.card_a)
+		self.assertFalse(row.photo)
 
 	def test_log_for_not_allowed_worker_refused(self):
 		_user, own = make_worker("Coach Test Sup Self Logger", ["Coach Worker"])
