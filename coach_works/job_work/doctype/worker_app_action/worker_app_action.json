@@ -43,7 +43,7 @@
    "fieldname": "action",
    "fieldtype": "Select",
    "label": "Action",
-   "options": "start\nstop\nlog\nphoto",
+   "options": "start\nstop\nlog\nphoto\nissue\nreturn\nplace\nfinish\nqc_save\nqc_submit",
    "read_only": 1,
    "in_list_view": 1
   },

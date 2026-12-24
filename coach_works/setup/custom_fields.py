@@ -161,6 +161,12 @@ CUSTOM_FIELDS = {
 			"read_only": 1,
 			"insert_after": "responsible_operation",
 		},
+		{
+			"fieldname": "photo",
+			"label": "Photo",
+			"fieldtype": "Attach Image",
+			"insert_after": "responsible_employees",
+		},
 	],
 	"Quality Inspection Parameter Group": [
 		{

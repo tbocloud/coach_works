@@ -26,6 +26,9 @@ from coach_works.worker_app.queue import once, site_time
 
 ALL_CARDS_ROLES = {"Coach Manager", "System Manager"}
 REFUSED_DAYS = 7
+# the actions the phone queues: their refusal comes later, when the person may have walked away.
+# The others need the network and show their refusal on the screen at once.
+QUEUED_ACTIONS = ("start", "stop", "log", "photo")
 
 
 def _supervisor() -> tuple[str, str]:
@@ -35,6 +38,15 @@ def _supervisor() -> tuple[str, str]:
 	if app_role(user) != "supervisor" or not employee:
 		frappe.throw(_("Only a supervisor can do this."), frappe.PermissionError)
 	return user, employee
+
+
+def scope_filters(employee: str) -> dict:
+	"""The Job Card filters of this supervisor's scope: open (docstatus 0) cards of their company,
+	and for anyone but a manager only the cards of their own jobs."""
+	filters = {"docstatus": 0, "company": frappe.db.get_value("Employee", employee, "company")}
+	if not set(frappe.get_roles(frappe.session.user)) & ALL_CARDS_ROLES:
+		filters["coach_supervisor"] = employee
+	return filters
 
 
 def _names(employees) -> dict:
@@ -70,13 +82,11 @@ def _card_logs(job_cards: list[str]) -> dict[str, list]:
 @frappe.whitelist(methods=["POST"])
 def supervisor_cards() -> dict:
 	"""The open cards of the supervisor's jobs by place, who is on them, the workers the supervisor
-	may log for, and the workers' refused actions of the last 7 days on these cards. Only the cards
+	may log for, and the refused actions the phone had queued (last 7 days) on these cards. Only the cards
 	and workers of the supervisor's own company (their Employee's company) are listed."""
-	user, employee = _supervisor()
+	_user, employee = _supervisor()
 	company = frappe.db.get_value("Employee", employee, "company")
-	filters = {"docstatus": 0, "status": ["not in", CLOSED_STATUSES], "company": company}
-	if not set(frappe.get_roles(user)) & ALL_CARDS_ROLES:
-		filters["coach_supervisor"] = employee
+	filters = {**scope_filters(employee), "status": ["not in", CLOSED_STATUSES]}
 	cards = frappe.get_list(
 		"Job Card",
 		filters=filters,
@@ -132,6 +142,7 @@ def supervisor_cards() -> dict:
 			"Worker App Action",
 			filters={
 				"status": "refused",
+				"action": ["in", QUEUED_ACTIONS],
 				"job_card": ["in", names],
 				"creation": [">=", add_days(now_datetime(), -REFUSED_DAYS)],
 			},

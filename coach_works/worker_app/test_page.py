@@ -12,6 +12,7 @@ from coach_works.tests.factory import make_worker, setup_coach_settings
 
 BUNDLE_JS = re.compile(r'<script[^>]+src="[^"]*cw\.bundle\.[\w.]*js"')
 BUNDLE_CSS = re.compile(r'<link[^>]+href="[^"]*cw\.bundle\.[\w.]*css"')
+METHOD_PATH = re.compile(r'"(coach_works\.worker_app\.[\w.]+)"')
 BOOT = re.compile(r'<script type="application/json" id="cwp-boot">(.*?)</script>', re.S)
 
 
@@ -121,3 +122,37 @@ class TestWorkerPage(ERPNextTestSuite):
 		self.assertIn(f'CACHE_PREFIX + "{frappe.utils.get_build_version()}"', script)
 		# answers of the API are never kept by the service worker
 		self.assertIn('url.pathname.startsWith("/api/")) return;', script)
+
+	def app_source(self, name: str) -> str:
+		path = frappe.get_app_path("coach_works", "public", "js", "worker_app", name)
+		with open(path, encoding="utf-8") as source:
+			return source.read()
+
+	def test_bundle_calls_whitelisted_methods(self):
+		paths = set(METHOD_PATH.findall(self.app_source("queue.js")))
+		actions = {"card_materials", "issue", "return_items", "places", "move", "finish"}
+		self.assertLessEqual({f"coach_works.worker_app.supervisor_actions.{name}" for name in actions}, paths)
+		qc = {"qc_jobs", "open_qc", "save_qc", "submit_qc", "attach_qc_photo"}
+		self.assertLessEqual({f"coach_works.worker_app.qc.{name}" for name in qc}, paths)
+		for path in paths:
+			self.assertIn(frappe.get_attr(path), frappe.whitelisted, path)
+
+	def test_card_actions_are_online_only(self):
+		source = self.app_source("supervisor_actions.js")
+		for name in ("issue", "return_items", "move", "finish"):
+			self.assertIn(f'"{name}"', source)
+		self.assertIn("queue.callOnline(", source)
+		self.assertNotIn("enqueue", source)
+		strings = self.app_source("strings.js")
+		self.assertIn('needs_network: "നെറ്റ്‌വർക്ക് വേണം"', strings)
+		self.assertIn('needs_network: "Needs network"', strings)
+
+	def test_qc_is_online_only_and_photos_go_between_save_and_submit(self):
+		source = self.app_source("qc_kept.js")
+		self.assertNotIn("enqueue", source)
+		order = [source.index(f'"{name}"') for name in ("save_qc", "attach_qc_photo", "submit_qc")]
+		self.assertEqual(order, sorted(order))
+		self.assertEqual(source.count("queue.callOnline("), 2)
+		screen = self.app_source("qc.js")
+		for name in ("qc_jobs", "open_qc"):
+			self.assertIn(f'readOnline("{name}"', screen)

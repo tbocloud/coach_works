@@ -91,6 +91,15 @@ def canonical_id(client_id: str) -> str:
 		frappe.throw(_("The action id is not valid."))
 
 
+def lock_row(doctype: str, name: str) -> None:
+	"""Hold this row until the transaction ends, so requests that change it take turns.
+
+	Call it before any other read. Under REPEATABLE READ the first plain read fixes what the request
+	sees; a read before this wait would hide what the request ahead of us has just committed.
+	"""
+	frappe.db.get_value(doctype, name, "name", for_update=True)
+
+
 def _stored_result(client_id: str) -> dict:
 	"""The result of an earlier call with this id; refused for another user's id."""
 	# for_update reads the latest committed row, not this transaction's older snapshot
@@ -107,7 +116,10 @@ def _stored_result(client_id: str) -> dict:
 
 
 def once(client_id: str, action: str, job_card: str | None, fn: Callable[[], dict]) -> dict:
-	"""Run fn once for this client_id; a replay returns the stored result and does nothing."""
+	"""Run fn once for this client_id; a replay returns the stored result and does nothing.
+
+	When another request changed the same document while fn ran, nothing is done or stored and the
+	answer is `pending`: the phone sends the same id again, and that send runs fn."""
 	from coach_works.worker_app.auth import employee_of
 
 	client_id = canonical_id(client_id)
@@ -137,6 +149,12 @@ def once(client_id: str, action: str, job_card: str | None, fn: Callable[[], dic
 	try:
 		result = {"ok": True, **fn()}
 		status, reason = "done", None
+	except frappe.TimestampMismatchError:
+		# caught before ValidationError, which it is one of. The action row is undone as well, or the
+		# resend would find it and never run.
+		frappe.db.rollback(save_point=insert_point)
+		frappe.clear_messages()
+		return {"ok": False, "pending": True}
 	except (frappe.ValidationError, frappe.PermissionError) as error:
 		frappe.db.rollback(save_point=run_point)
 		frappe.clear_messages()

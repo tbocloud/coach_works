@@ -123,6 +123,7 @@ body.cwp-locked {
 }
 
 .cwp-reason {
+	white-space: pre-line;
 	font-weight: 400;
 	color: var(--cwp-ink);
 }
@@ -421,6 +422,8 @@ body.cwp-locked {
 
 .cwp-row > .cwp-label {
 	flex: 1;
+	/* a time box is wider than half a small screen unless it may shrink */
+	min-width: 0;
 }
 
 .cwp-error {
@@ -428,6 +431,8 @@ body.cwp-locked {
 	margin: 10px 0 0;
 	color: var(--cwp-bad);
 	font-weight: 700;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
 .cwp-error:empty {
@@ -474,6 +479,238 @@ body.cwp-locked {
 	margin-top: 10px;
 	border-radius: 10px;
 	border: 2px solid var(--cwp-line);
+}
+
+.cwp-choice-off {
+	background: #e4e4e0;
+	cursor: default;
+}
+
+.cwp-choice .cwp-badge {
+	margin-left: auto;
+	flex: none;
+}
+
+/* the supervisor's buttons on a card: Materials, Place, Finish */
+.cwp-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.cwp-card-actions .cwp-btn {
+	flex: 1 1 auto;
+	width: auto;
+	margin-top: 0;
+	padding: 8px;
+	font-size: 17px;
+}
+
+/* a sheet's parts, all disabled together while a call runs */
+.cwp-fields {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.cwp-done {
+	margin: 10px 0;
+	padding: 10px 12px;
+	border: 2px solid var(--cwp-start);
+	border-radius: 10px;
+	background: #dff3e6;
+	font-size: 20px;
+	font-weight: 700;
+}
+
+.cwp-wait {
+	/* in sight on a long sheet too */
+	position: sticky;
+	bottom: 0;
+	margin: 10px 0 0;
+	padding: 8px 0;
+	background: var(--cwp-bg);
+	font-weight: 700;
+}
+
+.cwp-wait:empty {
+	display: none;
+}
+
+.cwp-material {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 0;
+	border-bottom: 1px solid var(--cwp-line);
+}
+
+.cwp-material-tick {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: var(--cwp-tap);
+	font-weight: 600;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.cwp-material-tick input {
+	flex: none;
+	width: 28px;
+	height: 28px;
+	margin: 0;
+	accent-color: var(--cwp-brand);
+}
+
+.cwp-material-qty {
+	display: block;
+	color: var(--cwp-muted);
+	font-weight: 400;
+}
+
+.cwp-material .cwp-input {
+	flex: none;
+	width: 110px;
+	margin-top: 0;
+}
+
+/* the supervisor's tabs: Jobs, QC */
+.cwp-tabs {
+	display: flex;
+	gap: 8px;
+	padding: 8px 12px 0;
+}
+
+.cwp-tabs .cwp-btn {
+	margin-top: 0;
+}
+
+/* QC */
+.cwp-qc-list {
+	margin-top: 12px;
+}
+
+.cwp-qc-row {
+	display: block;
+	width: 100%;
+	color: var(--cwp-ink);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.cwp-qc-row:focus-visible {
+	outline: 4px solid #1a73e8;
+	outline-offset: 2px;
+}
+
+.cwp-qc-row:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.cwp-qc-row > span {
+	display: block;
+}
+
+.cwp-qc-row > .cwp-card-meta {
+	display: flex;
+}
+
+.cwp-qc-section > .cwp-place-name {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.cwp-qc-section > .cwp-btn {
+	margin: 0 0 4px;
+}
+
+.cwp-qc-point {
+	padding: 10px 0;
+	border-bottom: 1px solid var(--cwp-line);
+}
+
+.cwp-qc-here {
+	margin: 0 -8px;
+	padding: 10px 8px;
+	background: var(--cwp-warn-bg);
+}
+
+.cwp-qc-name {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.cwp-qc-marks,
+.cwp-qc-bar-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-top: 8px;
+}
+
+.cwp-qc-marks .cwp-btn,
+.cwp-qc-bar-row .cwp-btn {
+	flex: 1;
+	margin-top: 0;
+	padding: 8px;
+}
+
+.cwp-mark-ok {
+	border-color: var(--cwp-start);
+	color: var(--cwp-start);
+}
+
+.cwp-mark-bad {
+	border-color: var(--cwp-stop);
+	color: var(--cwp-stop);
+}
+
+.cwp-btn.cwp-mark-ok.cwp-on {
+	background: var(--cwp-start);
+	border-color: var(--cwp-start);
+}
+
+.cwp-btn.cwp-mark-bad.cwp-on {
+	background: var(--cwp-stop);
+	border-color: var(--cwp-stop);
+}
+
+.cwp-qc-photo .cwp-photo-preview img {
+	max-height: 140px;
+}
+
+/* the count, Save and Submit stay in sight on a long checklist */
+.cwp-qc-bar {
+	/* the sheet's own bottom padding: the bar covers it, so no point shows below the bar */
+	--below: max(20px, env(safe-area-inset-bottom));
+	position: sticky;
+	bottom: calc(-1 * var(--below));
+	margin: 0 -16px calc(-1 * var(--below));
+	padding: 0 16px max(10px, env(safe-area-inset-bottom));
+	border-top: 2px solid var(--cwp-ink);
+	background: var(--cwp-bg);
+}
+
+.cwp-qc-bar .cwp-error {
+	margin-top: 6px;
+}
+
+.cwp-qc-count {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.cwp-qc-state {
+	flex: 1;
+	font-size: 16px;
 }
 
 /* sheets */

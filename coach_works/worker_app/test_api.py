@@ -9,7 +9,7 @@ from unittest.mock import patch
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe import _
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import add_to_date, get_datetime, now_datetime
 from PIL import Image
 from werkzeug.test import EnvironBuilder
 
@@ -158,6 +158,50 @@ class TestWorkerApi(ERPNextTestSuite):
 		self.assertEqual(result, {"ok": True, "already_running": True, "stopped": None})
 		(row,) = self.my_rows(self.card_a)
 		self.assertIsNone(row.to_time)
+
+	def changed_meanwhile(self, reader: str):
+		"""Patch api.`reader`: another request saves the card between its read and this one's save."""
+		read = getattr(api, reader)
+
+		def read_then_changed(card, *args):
+			result = read(card, *args)
+			name = card if isinstance(card, str) else card.name
+			later = add_to_date(now_datetime(), seconds=5)
+			frappe.db.set_value("Job Card", name, "modified", later, update_modified=False)
+			return result
+
+		return patch.object(api, reader, side_effect=read_then_changed)
+
+	def test_start_and_stop_that_overlap_a_change_of_the_card_are_sent_again(self):
+		start_id, stop_id = new_id(), new_id()
+		pending = {"ok": False, "pending": True}
+		with self.changed_meanwhile("_open_card"):
+			self.assertEqual(self.start(self.card_a, 60, start_id), pending)
+		self.assertEqual(self.my_rows(self.card_a), [])
+		first = self.start(self.card_a, 60, start_id)
+		self.assertTrue(first["ok"], first)
+		self.assertEqual(self.start(self.card_a, 60, start_id), first)
+
+		with self.changed_meanwhile("_open_card"):
+			self.assertEqual(self.stop(self.card_a, 30, stop_id), pending)
+		(row,) = self.my_rows(self.card_a)
+		self.assertIsNone(row.to_time)
+		self.assertTrue(self.stop(self.card_a, 30, stop_id)["ok"])
+		(row,) = self.my_rows(self.card_a)
+		self.assertIsNotNone(row.to_time)
+
+	def test_start_that_overlaps_a_change_of_the_earlier_card_is_sent_again(self):
+		self.start(self.card_a, minutes_ago=60)
+		client_id = new_id()
+		# _row is read only while the earlier card's log is closed
+		with self.changed_meanwhile("_row"):
+			result = self.start(self.card_b, 30, client_id)
+		self.assertEqual(result, {"ok": False, "pending": True})
+		self.assertEqual(self.my_rows(self.card_b), [])
+		(row,) = self.my_rows(self.card_a)
+		self.assertIsNone(row.to_time)
+		self.assertEqual(self.start(self.card_b, 30, client_id), {"ok": True, "stopped": self.card_a})
+		self.assertEqual(len(self.my_rows(self.card_b)), 1)
 
 	def test_two_workers_overlap_at_one_place(self):
 		other_user, other = make_worker("Coach Test Api Worker Two", ["Coach Worker"])

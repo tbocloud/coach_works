@@ -34,6 +34,9 @@ CARD_FIELDS = [
 	"sequence_id",
 	"track_semi_finished_goods",
 	"is_corrective_job_card",
+	"is_subcontracted",
+	"skip_material_transfer",
+	"transferred_qty",
 ]
 
 
@@ -126,6 +129,9 @@ def _close_running(rows: list, end) -> None:
 			_row(card, name).to_time = to_time
 		try:
 			card.save()
+		except frappe.TimestampMismatchError:
+			# changed by someone else just now: once() has the phone send this Start again
+			raise
 		except frappe.ValidationError:
 			frappe.throw(_("Your earlier job could not be stopped. Ask your supervisor."))
 
@@ -261,6 +267,9 @@ def card_view(
 		"minutes_today": int(seconds // 60),
 		"work_done_options": options[operation],
 		"blocked_by": blocked_by(card, orders),
+		"is_subcontracted": cint(card.get("is_subcontracted")),
+		"skip_material_transfer": cint(card.get("skip_material_transfer")),
+		"materials_issued": flt(card.get("transferred_qty")) > 0,
 	}
 
 
@@ -382,7 +391,7 @@ def _photo_upload() -> bytes:
 
 @frappe.whitelist(methods=["POST"])
 def attach_photo(stop_client_id: str) -> dict:
-	"""Attach a photo to the time log closed by the stop action `stop_client_id`."""
+	"""Attach a photo to the time log of the user's own `stop` or `log` action `stop_client_id`."""
 	user, _employee = _app_user()
 	stop_client_id = canonical_id(stop_client_id)
 	stop_action = frappe.db.get_value(
@@ -396,13 +405,13 @@ def attach_photo(stop_client_id: str) -> dict:
 		if not stop_action or stop_action.user != user:
 			frappe.throw(_("This action could not be found."))
 		log = json.loads(stop_action.result or "{}").get("log")
-		if stop_action.action != "stop" or stop_action.status != "done" or not log:
-			frappe.throw(_("This photo has no stopped job to go with it."))
+		if stop_action.action not in ("stop", "log") or stop_action.status != "done" or not log:
+			frappe.throw(_("This photo has no work entry to go with it."))
 		content = _photo_upload()
 		card = _open_card(stop_action.job_card)
 		row = _row(card, log)
 		if not row:
-			frappe.throw(_("This photo has no stopped job to go with it."))
+			frappe.throw(_("This photo has no work entry to go with it."))
 		file = frappe.get_doc(
 			{
 				"doctype": "File",

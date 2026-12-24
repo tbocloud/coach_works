@@ -7,9 +7,14 @@
 //   5 s, 15 s, 60 s, then every 2 minutes; after 10 tries it is marked "not sent". While a row
 //   waits for its next try, the rows after it wait too, so the order is kept;
 // - {ok: false, refused: true} marks the row "not sent" with the server's reason, until dismissed;
-// - {ok: false, pending: true} (the same id is still running on the server) is tried again later;
+// - {ok: false, pending: true} (the same id is still running on the server, or someone else changed
+//   the same card at that moment and nothing was done) is tried again later, with the same id;
 // - HTTP 403, or a stale CSRF token, means the session is gone: the login screen shows, the queue stays;
-// - a photo is sent only after its Stop went through; a refused Stop drops its photo.
+// - a photo is sent only after its Stop or logged work went through; when that is refused, its
+//   photo is dropped.
+//
+// Stock moves and other actions that need the server's answer at once never enter the queue:
+// callOnline() sends them now, or not at all.
 import * as store from "./store";
 
 export const METHODS = {
@@ -20,6 +25,18 @@ export const METHODS = {
 	attach_photo: "coach_works.worker_app.api.attach_photo",
 	supervisor_cards: "coach_works.worker_app.supervisor.supervisor_cards",
 	log_for: "coach_works.worker_app.supervisor.log_for",
+	card_materials: "coach_works.worker_app.supervisor_actions.card_materials",
+	issue: "coach_works.worker_app.supervisor_actions.issue",
+	return_items: "coach_works.worker_app.supervisor_actions.return_items",
+	places: "coach_works.worker_app.supervisor_actions.places",
+	move: "coach_works.worker_app.supervisor_actions.move",
+	finish: "coach_works.worker_app.supervisor_actions.finish",
+	qc_jobs: "coach_works.worker_app.qc.qc_jobs",
+	open_qc: "coach_works.worker_app.qc.open_qc",
+	save_qc: "coach_works.worker_app.qc.save_qc",
+	submit_qc: "coach_works.worker_app.qc.submit_qc",
+	attach_qc_photo: "coach_works.worker_app.qc.attach_qc_photo",
+	logged_user: "frappe.auth.get_logged_user",
 	logout: "logout",
 };
 
@@ -28,6 +45,17 @@ const PENDING_RETRY_MS = 5 * 1000;
 const BACKOFF_MS = [5 * 1000, 15 * 1000, 60 * 1000, 2 * 60 * 1000];
 export const MAX_SERVER_TRIES = 10;
 const TOO_MANY_REQUESTS = 429;
+const FORBIDDEN = 403;
+// callOnline: the waits between its tries, and how long one try may take
+const ONLINE_WAITS_MS = [1000, 3000, 6000];
+const ONLINE_TRY_MS = 20 * 1000;
+// how long one tap may take in all, with every try, wait and session check
+const ONLINE_TOTAL_MS = 60 * 1000;
+// a photo takes longer on a slow network
+const UPLOAD_TOTAL_MS = 3 * 60 * 1000;
+// asking whether the session is gone gets at least this long, also at the end of a tap: a wrong
+// guess would tell the person that a lost session is a refusal
+const SESSION_CHECK_MIN_MS = 5 * 1000;
 
 const config = {
 	csrfToken: null,
@@ -92,27 +120,37 @@ function serverMessage(body) {
 			if (last) {
 				const parsed = typeof last === "string" ? JSON.parse(last) : last;
 				const text = typeof parsed === "string" ? parsed : parsed.message;
-				if (text) return stripTags(String(text));
+				if (text) return plainText(String(text));
 			}
 		}
 	} catch (e) {
 		// fall through to the other fields
 	}
-	if (typeof body.message === "string") return stripTags(body.message);
+	if (typeof body.message === "string") return plainText(body.message);
 	if (typeof body.exception === "string")
-		return stripTags(body.exception.split(":").slice(1).join(":"));
+		return plainText(body.exception.split(":").slice(1).join(":"));
 	return null;
 }
 
-function stripTags(text) {
-	// the text is only ever shown with textContent; this just drops markup Frappe may add
-	return text.replace(/<[^>]*>/g, "").trim();
+const ENTITIES = { lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'", nbsp: " ", amp: "&" };
+
+// A server message without the markup Frappe adds; its line breaks stay as new lines.
+// The text is only ever shown with textContent.
+export function plainText(text) {
+	return String(text || "")
+		.replace(/<br\s*\/?>|<\/(?:p|div|li)>/gi, "\n")
+		.replace(/<\/?[a-z][^>]*>/gi, "")
+		.replace(/&(lt|gt|quot|#39|#x27|nbsp|amp);/g, (whole, name) => ENTITIES[name])
+		.trim();
 }
 
 export class CallError extends Error {
 	constructor(kind, message, status) {
 		super(message || kind);
-		this.kind = kind; // "network" | "server" | "auth" | "refused"
+		// "network" | "server" | "auth" | "refused", and from callOnline "offline" | "unknown"
+		this.kind = kind;
+		// the server's own words, when it sent any
+		this.text = message || null;
 		this.status = status;
 	}
 }
@@ -152,6 +190,7 @@ async function post(method, body, headers, options = {}) {
 				...headers,
 			},
 			body,
+			signal: options.signal,
 		});
 	} catch (e) {
 		setOnline(false);
@@ -172,7 +211,7 @@ async function post(method, body, headers, options = {}) {
 		throw new CallError("server", message || serverErrorText(), response.status);
 	}
 	const sessionGone =
-		response.status === 403 ||
+		response.status === FORBIDDEN ||
 		excType === "CSRFTokenError" ||
 		excType === "SessionExpired" ||
 		(response.status === 401 && !options.isLogin);
@@ -197,11 +236,185 @@ export function login(phone, pin) {
 	return call("login", { phone, pin }, { isLogin: true });
 }
 
-function upload(stopClientId, blob) {
+// ---------- online only: stock moves, place, finish, QC ----------
+
+// The moment `ms` from now, on a clock that does not jump when the phone's time is set
+function deadlineIn(ms) {
+	return performance.now() + ms;
+}
+
+function timeLeft(deadline) {
+	return Math.max(deadline - performance.now(), 0);
+}
+
+// send(options) makes the request; it is given up after `limit` ms
+async function inTime(send, limit) {
+	const abort = new AbortController();
+	const timer = setTimeout(() => abort.abort(), limit);
+	try {
+		return await send({ signal: abort.signal });
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+// Only a logged-in user may ask who they are, so this tells a lost session from a 403 that
+// refuses the record ("This job is not yours.")
+async function sessionIsGone(error, deadline) {
+	if (error.status !== FORBIDDEN) return true;
+	const limit = Math.min(ONLINE_TRY_MS, Math.max(timeLeft(deadline), SESSION_CHECK_MIN_MS));
+	try {
+		await inTime((options) => call("logged_user", null, options), limit);
+		return false;
+	} catch (e) {
+		return e.kind === "auth";
+	}
+}
+
+async function postOnline(send, deadline, tryLimit = Infinity) {
+	try {
+		return await inTime(send, Math.min(tryLimit, timeLeft(deadline)));
+	} catch (error) {
+		if (error.kind !== "auth") throw error;
+		if (!(await sessionIsGone(error, deadline))) {
+			throw new CallError("refused", error.text || serverErrorText(), error.status);
+		}
+		config.onAuthLost();
+		throw new CallError("auth", config.text("login_again"), error.status);
+	}
+}
+
+function needsNetwork(kind) {
+	return new CallError(kind, config.text("needs_network"));
+}
+
+function refuseOffline() {
+	// the phone's own word, not `online`: that stays false after one failed call
+	if (navigator.onLine === false) throw needsNetwork("offline");
+}
+
+// One try, for what may safely be done twice. Resolves with the answer, or throws a CallError
+// whose message can be shown as it is.
+async function sendOnline(send, totalMs) {
+	refuseOffline();
+	let answer;
+	try {
+		answer = await postOnline(send, deadlineIn(totalMs));
+	} catch (error) {
+		throw error.kind === "network" ? needsNetwork("network") : error;
+	}
+	// the answer was cut off on its way, or did not come from our server
+	if (answer === null || answer === undefined) throw needsNetwork("network");
+	return answer;
+}
+
+// Read something fresh from the server
+export function readOnline(method, args) {
+	return sendOnline((options) => call(method, args, options), ONLINE_TOTAL_MS);
+}
+
+// Send a photo now; it is never queued. Only for a method where a second send of the same photo
+// just replaces the first. `fields` go with it in the form.
+export function uploadOnline(method, fields, photo) {
+	return sendOnline(
+		(options) => post(METHODS[method], photoForm(fields, photo), {}, options),
+		UPLOAD_TOTAL_MS
+	);
+}
+
+// Is work on this card still waiting on this phone to be sent (Start, Stop, logged work, photos)?
+export async function hasUnsent(jobCard) {
+	let rows;
+	try {
+		rows = await store.queueAll();
+	} catch (e) {
+		// this phone cannot keep a queue, so nothing waits in it
+		return false;
+	}
+	return rows.some(
+		(row) =>
+			row.status === "waiting" &&
+			// a photo kept by an older version of the page does not say its card: it may be this one
+			(row.method === "attach_photo"
+				? !row.job_card || row.job_card === jobCard
+				: row.args.job_card === jobCard)
+	);
+}
+
+// The ids of taps with no answer yet: "action|card" -> (what was sent -> client_id)
+const unanswered = new Map();
+// Issue and return undo each other, so they share one place there: once either is done, the same
+// quantities again are a new action.
+const SCOPE_OF = { return_items: "issue" };
+
+// Send a stock move or state change now; it is never queued.
+//
+// Resolves with the server's {ok: true, ...}. Anything else throws a CallError whose message can
+// be shown as it is; its kind is:
+// - "offline": no network, nothing was sent;
+// - "refused" or "server": the server answered that it was not done (its own text);
+// - "auth": the session is gone, the login screen is shown;
+// - "unknown": no answer came after several tries or about a minute, so it may or may not be done.
+//
+// Every try of one tap carries the same client_id, so the server does it once. The id is kept
+// until an answer comes: after "unknown", the next tap that sends the same thing reuses it. A
+// refusal says nothing about other taps, so it ends its own id only. Once an action is done, the
+// older ids of its card (or inspection) end too: what is sent after it is a new action.
+// `basis` is what the person was looking at (the quantities, the current place). When that has
+// changed since, the earlier tap did go through and the same args mean a new action.
+// A caller that keeps a tap longer than this page lives gives its own `id`, and says with `resend`
+// that it was sent before.
+export async function callOnline(method, args, { basis = null, id = null, resend = false } = {}) {
+	refuseOffline();
+	const scope = `${SCOPE_OF[method] || method}|${args.job_card || args.inspection || ""}`;
+	const payload = JSON.stringify([method, args, basis]);
+	const ids = unanswered.get(scope) || new Map();
+	unanswered.set(scope, ids);
+	// an earlier send may have reached the server and still be running there
+	let mayBeRunning = resend || ids.has(payload);
+	const clientId = ids.get(payload) || id || newId();
+	ids.set(payload, clientId);
+	let serverText = "";
+	const deadline = deadlineIn(ONLINE_TOTAL_MS);
+
+	for (let tries = 0; ; tries++) {
+		try {
+			const answer = await postOnline(
+				(options) => call(method, { ...args, client_id: clientId }, options),
+				deadline,
+				ONLINE_TRY_MS
+			);
+			if (answer && answer.ok) {
+				unanswered.delete(scope);
+				return answer;
+			}
+			if (answer && answer.refused) {
+				throw new CallError("refused", plainText(answer.reason) || serverErrorText());
+			}
+			// pending on the server, or the answer was cut off on its way
+		} catch (error) {
+			// a plain 500 was rolled back by the server; but a resend may get one only because it
+			// waited too long for the first send, and a gateway's 502-504 says nothing about it
+			const answered = error.kind === "refused" || (error.status === 500 && !mayBeRunning);
+			if (answered) ids.delete(payload);
+			if (answered || error.kind === "auth") throw error;
+			serverText = error.status === 500 ? error.message : "";
+		}
+		mayBeRunning = true;
+		const wait = ONLINE_WAITS_MS[tries];
+		if (wait === undefined || wait >= timeLeft(deadline)) {
+			const lines = [serverText, config.text("result_unknown")];
+			throw new CallError("unknown", lines.filter(Boolean).join("\n"));
+		}
+		await new Promise((resolve) => setTimeout(resolve, wait));
+	}
+}
+
+function photoForm(fields, photo) {
 	const form = new FormData();
-	form.append("stop_client_id", stopClientId);
-	form.append("file", blob, "photo.jpg");
-	return post(METHODS.attach_photo, form, {});
+	for (const [name, value] of Object.entries(fields)) form.append(name, value);
+	form.append("file", photo, "photo.jpg");
+	return form;
 }
 
 // Nothing was saved. `kind` is "not kept" (offline and the phone could not keep it), or the
@@ -240,6 +453,7 @@ function makeRows(method, args, extra) {
 			method: "attach_photo",
 			args: { stop_client_id: row.args.client_id },
 			photo: extra.photo,
+			job_card: row.args.job_card,
 			label: row.label,
 			status: "waiting",
 			reason: null,
@@ -257,11 +471,14 @@ function makeRows(method, args, extra) {
 async function sendNow(rows) {
 	const [row, photoRow] = rows;
 	const answer = await send(row);
+	// not done yet, and nothing here would send it again: the person has to
+	if (answer && answer.pending) throw new CallError("server", serverErrorText());
 	if (answer && answer.ok) {
 		sentRows.push({ ...row, seq: Date.now(), photo: null, sentAt: Date.now() });
 		if (photoRow) {
 			try {
-				await send(photoRow);
+				const photoAnswer = await send(photoRow);
+				if (!photoAnswer || !photoAnswer.ok) return { ...answer, photoFailed: true };
 			} catch (e) {
 				return { ...answer, photoFailed: true };
 			}
@@ -271,7 +488,7 @@ async function sendNow(rows) {
 }
 
 // Put an action in the queue and start sending. `extra.label` names the card for the banner;
-// `extra.photo` is a Blob sent after the Stop.
+// `extra.photo` is a Blob sent after the Stop or the logged work.
 // Resolves with {queued: row}, or {direct: answer} when the phone could not keep it but sent it
 // at once. Throws a SaveError when it could neither keep nor send it: nothing was done.
 export async function enqueue(method, args, extra = {}) {
@@ -304,7 +521,7 @@ export async function dismiss(seq) {
 	const rows = await store.queueAll();
 	const row = rows.find((r) => r.seq === seq);
 	if (!row) return;
-	// a dismissed Stop takes its photo with it
+	// a dismissed Stop or log takes its photo with it
 	const photos = rows.filter(
 		(r) => r.method === "attach_photo" && r.args.stop_client_id === row.args.client_id
 	);
@@ -314,7 +531,7 @@ export async function dismiss(seq) {
 
 async function send(row) {
 	if (row.method === "attach_photo") {
-		return upload(row.args.stop_client_id, row.photo);
+		return post(METHODS.attach_photo, photoForm(row.args, row.photo), {});
 	}
 	return call(row.method, { ...row.args, phone_now: new Date().toISOString() });
 }
@@ -347,7 +564,7 @@ export async function flush() {
 					(r) => r.args.client_id === row.args.stop_client_id && r.seq < row.seq
 				);
 				if (stopRow && stopRow.status !== "done") {
-					// its Stop was refused (a waiting Stop would have ended this loop)
+					// its Stop or log was refused (a waiting one would have ended this loop)
 					await store.queueDelete([row.seq]);
 					continue;
 				}
