@@ -5,6 +5,8 @@ import * as store from "./store";
 import * as queue from "./queue";
 import { resizePhoto } from "./photo";
 import { cardActions } from "./supervisor_actions";
+import { loadQc, qcPanel, startQc } from "./qc";
+import { unsentChecklists } from "./qc_kept";
 
 const TICK_MS = 10 * 1000;
 const FUTURE_SLACK_MS = 60 * 1000;
@@ -22,6 +24,8 @@ const state = {
 	rows: [],
 	needLogin: false,
 	loginDrawn: false,
+	// the supervisor's tab: "cards" or "qc"
+	tab: "cards",
 };
 
 // ---------- small helpers ----------
@@ -184,10 +188,10 @@ export function choiceList(name, options, onPick) {
 	);
 }
 
-// The optional camera photo of the Stop and Log work sheets: {parts, blob(), busy()}.
-// onChange runs when a photo starts and ends being made small, onProblem gets a text to show.
-function photoPicker({ onChange, onProblem }) {
-	let photo = null;
+// The optional camera photo of the Stop and Log work sheets and of a QC point:
+// {parts, blob(), busy()}. onChange runs when a photo starts and ends being made small, onProblem
+// gets a text to show, onPhoto gets each new photo, or null when it is removed.
+export function photoPicker({ onChange, onProblem, onPhoto = () => {}, photo = null }) {
 	let busy = false;
 	const preview = h("div", { class: "cwp-photo-preview" });
 	const fileInput = h("input", {
@@ -212,6 +216,7 @@ function photoPicker({ onChange, onProblem }) {
 					onclick: () => {
 						photo = null;
 						showPhoto();
+						onPhoto(null);
 					},
 				},
 				t("remove_photo")
@@ -225,16 +230,22 @@ function photoPicker({ onChange, onProblem }) {
 		busy = true;
 		onChange();
 		onProblem("");
+		let taken = null;
 		try {
-			photo = await resizePhoto(file);
+			taken = await resizePhoto(file);
 		} catch (e) {
-			photo = null;
+			// an earlier photo stays
 			onProblem(t("photo_failed"));
 		}
 		busy = false;
-		showPhoto();
+		if (taken) {
+			photo = taken;
+			showPhoto();
+			onPhoto(photo);
+		}
 		onChange();
 	});
+	showPhoto();
 	return {
 		parts: [
 			h("h3", { class: "cwp-label" }, t("photo")),
@@ -360,7 +371,14 @@ function header(title) {
 function banner() {
 	const parts = [];
 	if (!queue.isOnline() || state.serverDown)
-		parts.push(h("div", { class: "cwp-banner cwp-banner-off" }, t("offline")));
+		parts.push(
+			h(
+				"div",
+				{ class: "cwp-banner cwp-banner-off" },
+				// QC marks are not sent by themselves: they wait for Save
+				t(state.tab === "qc" ? "no_network" : "offline")
+			)
+		);
 	const waiting = state.rows.filter((row) => row.status === "waiting").length;
 	if (waiting)
 		parts.push(
@@ -817,6 +835,29 @@ function supervisorCard(card, hasWorkers, waitingCards) {
 	);
 }
 
+function tabs() {
+	const tab = (name, text) =>
+		h(
+			"button",
+			{
+				type: "button",
+				class: "cwp-btn cwp-btn-plain" + (state.tab === name ? " cwp-on" : ""),
+				"aria-pressed": String(state.tab === name),
+				onclick: () => {
+					state.tab = name;
+					render();
+					refreshTab();
+				},
+			},
+			text
+		);
+	return h("nav", { class: "cwp-tabs" }, tab("cards", t("tab_cards")), tab("qc", t("tab_qc")));
+}
+
+function refreshTab() {
+	return state.tab === "qc" ? loadQc() : load();
+}
+
 function supervisorScreen() {
 	const data = state.data || {};
 	const places = data.places || [];
@@ -826,9 +867,10 @@ function supervisorScreen() {
 		state.rows.filter((row) => row.status === "waiting").map((row) => row.args.job_card)
 	);
 	const name = state.boot.employee_name || "";
+	const top = [header(name ? t("hello", { name }) : "Coach Works"), banner(), tabs()];
+	if (state.tab === "qc") return [top, h("main", { class: "cwp-main" }, qcPanel())];
 	return [
-		header(name ? t("hello", { name }) : "Coach Works"),
-		banner(),
+		top,
 		h(
 			"main",
 			{ class: "cwp-main" },
@@ -946,11 +988,14 @@ function loginScreen() {
 			return;
 		}
 		const phone10 = digits.slice(-10);
-		const unsentJobs = state.rows.filter(
-			(row) =>
-				(row.status === "waiting" || row.status === "refused") &&
-				row.method !== "attach_photo"
-		).length;
+		// a QC checklist with unsent marks or photos counts as one
+		const unsentJobs =
+			unsentChecklists() +
+			state.rows.filter(
+				(row) =>
+					(row.status === "waiting" || row.status === "refused") &&
+					row.method !== "attach_photo"
+			).length;
 		if (unsentJobs && (await ownerPhone()) !== phone10) {
 			// another person's unsent work is removed when the new person's page opens
 			const yes = await confirmSheet(t("unsent_switch", { n: unsentJobs }));
@@ -976,7 +1021,9 @@ function loginScreen() {
 		submit.disabled = false;
 		submit.textContent = t("login");
 	});
-	const unsent = state.rows.some((row) => row.status === "waiting" || row.status === "refused");
+	const unsent =
+		unsentChecklists() > 0 ||
+		state.rows.some((row) => row.status === "waiting" || row.status === "refused");
 	return [
 		h("header", { class: "cwp-header" }, h("h1", { class: "cwp-title" }, "Coach Works")),
 		h(
@@ -1008,7 +1055,8 @@ function notStaffScreen() {
 }
 
 async function logout() {
-	const waiting = state.rows.filter((row) => row.status === "waiting").length;
+	const waiting =
+		unsentChecklists() + state.rows.filter((row) => row.status === "waiting").length;
 	if (waiting && !(await confirmSheet(t("logout"), t("logout_waiting", { n: waiting })))) return;
 	try {
 		await queue.call("logout");
@@ -1051,7 +1099,7 @@ function openMenu() {
 				onclick: () => {
 					close();
 					queue.flush();
-					load();
+					refreshTab();
 				},
 			},
 			t("refresh")
@@ -1078,7 +1126,7 @@ function openMenu() {
 
 // ---------- drawing and start-up ----------
 
-function render() {
+export function render() {
 	if (!state.root) return;
 	const loginNeeded = state.role === "guest" || state.needLogin;
 	if (loginNeeded) {
@@ -1153,10 +1201,12 @@ export async function startApp(root) {
 
 	if (state.role === "guest" || state.role === "none") {
 		// a guest keeps the queue (the session may only have run out); it is sent after the login
+		await startQc();
 		await refreshRows();
 		return;
 	}
 	await claimStore(state.boot.user);
+	if (state.role === "supervisor") await startQc();
 	await loadCached();
 	await refreshRows();
 	queue.watch();

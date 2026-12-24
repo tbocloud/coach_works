@@ -48,6 +48,8 @@ const FORBIDDEN = 403;
 // callOnline: the waits between its tries, and how long one try may take
 const ONLINE_WAITS_MS = [1000, 3000, 6000];
 const ONLINE_TIMEOUT_MS = 60 * 1000;
+// a photo takes longer on a slow network
+const UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
 
 const config = {
 	csrfToken: null,
@@ -230,11 +232,12 @@ export function login(phone, pin) {
 
 // ---------- online only: stock moves, place, finish, QC ----------
 
-async function callInTime(method, args) {
+// send(options) makes the request; it is given up after `limit` ms
+async function inTime(send, limit = ONLINE_TIMEOUT_MS) {
 	const abort = new AbortController();
-	const timer = setTimeout(() => abort.abort(), ONLINE_TIMEOUT_MS);
+	const timer = setTimeout(() => abort.abort(), limit);
 	try {
-		return await call(method, args, { signal: abort.signal });
+		return await send({ signal: abort.signal });
 	} finally {
 		clearTimeout(timer);
 	}
@@ -245,16 +248,16 @@ async function callInTime(method, args) {
 async function sessionIsGone(error) {
 	if (error.status !== FORBIDDEN) return true;
 	try {
-		await callInTime("logged_user");
+		await inTime((options) => call("logged_user", null, options));
 		return false;
 	} catch (e) {
 		return e.kind === "auth";
 	}
 }
 
-async function postOnline(method, args) {
+async function postOnline(send, limit) {
 	try {
-		return await callInTime(method, args);
+		return await inTime(send, limit);
 	} catch (error) {
 		if (error.kind !== "auth") throw error;
 		if (!(await sessionIsGone(error))) {
@@ -274,19 +277,33 @@ function refuseOffline() {
 	if (navigator.onLine === false) throw needsNetwork("offline");
 }
 
-// Read something fresh from the server. Resolves with the answer, or throws a CallError whose
-// message can be shown as it is.
-export async function readOnline(method, args) {
+// One try, for what may safely be done twice. Resolves with the answer, or throws a CallError
+// whose message can be shown as it is.
+async function sendOnline(send, limit) {
 	refuseOffline();
 	let answer;
 	try {
-		answer = await postOnline(method, args);
+		answer = await postOnline(send, limit);
 	} catch (error) {
 		throw error.kind === "network" ? needsNetwork("network") : error;
 	}
 	// the answer was cut off on its way, or did not come from our server
 	if (answer === null || answer === undefined) throw needsNetwork("network");
 	return answer;
+}
+
+// Read something fresh from the server
+export function readOnline(method, args) {
+	return sendOnline((options) => call(method, args, options));
+}
+
+// Send a photo now; it is never queued. Only for a method where a second send of the same photo
+// just replaces the first. `fields` go with it in the form.
+export function uploadOnline(method, fields, photo) {
+	return sendOnline(
+		(options) => post(METHODS[method], photoForm(fields, photo), {}, options),
+		UPLOAD_TIMEOUT_MS
+	);
 }
 
 // Is work on this card still waiting on this phone to be sent (Start, Stop, logged work, photos)?
@@ -329,21 +346,25 @@ const SCOPE_OF = { return_items: "issue" };
 // older ids of its card (or inspection) end too: what is sent after it is a new action.
 // `basis` is what the person was looking at (the quantities, the current place). When that has
 // changed since, the earlier tap did go through and the same args mean a new action.
-export async function callOnline(method, args, { basis = null } = {}) {
+// A caller that keeps a tap longer than this page lives gives its own `id`, and says with `resend`
+// that it was sent before.
+export async function callOnline(method, args, { basis = null, id = null, resend = false } = {}) {
 	refuseOffline();
 	const scope = `${SCOPE_OF[method] || method}|${args.job_card || args.inspection || ""}`;
 	const payload = JSON.stringify([method, args, basis]);
 	const ids = unanswered.get(scope) || new Map();
 	unanswered.set(scope, ids);
 	// an earlier send may have reached the server and still be running there
-	let mayBeRunning = ids.has(payload);
-	const clientId = ids.get(payload) || newId();
+	let mayBeRunning = resend || ids.has(payload);
+	const clientId = ids.get(payload) || id || newId();
 	ids.set(payload, clientId);
 	let serverText = "";
 
 	for (let tries = 0; ; tries++) {
 		try {
-			const answer = await postOnline(method, { ...args, client_id: clientId });
+			const answer = await postOnline((options) =>
+				call(method, { ...args, client_id: clientId }, options)
+			);
 			if (answer && answer.ok) {
 				unanswered.delete(scope);
 				return answer;
@@ -369,11 +390,11 @@ export async function callOnline(method, args, { basis = null } = {}) {
 	}
 }
 
-function upload(stopClientId, blob) {
+function photoForm(fields, photo) {
 	const form = new FormData();
-	form.append("stop_client_id", stopClientId);
-	form.append("file", blob, "photo.jpg");
-	return post(METHODS.attach_photo, form, {});
+	for (const [name, value] of Object.entries(fields)) form.append(name, value);
+	form.append("file", photo, "photo.jpg");
+	return form;
 }
 
 // Nothing was saved. `kind` is "not kept" (offline and the phone could not keep it), or the
@@ -487,7 +508,7 @@ export async function dismiss(seq) {
 
 async function send(row) {
 	if (row.method === "attach_photo") {
-		return upload(row.args.stop_client_id, row.photo);
+		return post(METHODS.attach_photo, photoForm(row.args, row.photo), {});
 	}
 	return call(row.method, { ...row.args, phone_now: new Date().toISOString() });
 }

@@ -146,3 +146,13 @@ class TestWorkerPage(ERPNextTestSuite):
 		strings = self.app_source("strings.js")
 		self.assertIn('needs_network: "നെറ്റ്‌വർക്ക് വേണം"', strings)
 		self.assertIn('needs_network: "Needs network"', strings)
+
+	def test_qc_is_online_only_and_photos_go_between_save_and_submit(self):
+		source = self.app_source("qc_kept.js")
+		self.assertNotIn("enqueue", source)
+		order = [source.index(f'"{name}"') for name in ("save_qc", "attach_qc_photo", "submit_qc")]
+		self.assertEqual(order, sorted(order))
+		self.assertEqual(source.count("queue.callOnline("), 2)
+		screen = self.app_source("qc.js")
+		for name in ("qc_jobs", "open_qc"):
+			self.assertIn(f'readOnline("{name}"', screen)
