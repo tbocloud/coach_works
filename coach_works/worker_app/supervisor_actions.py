@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 
 from coach_works.services import production
-from coach_works.worker_app.queue import once
+from coach_works.worker_app.queue import canonical_id, once
 from coach_works.worker_app.supervisor import _supervisor, scope_filters
 
 MATERIAL_KEYS = ("item_code", "item_name", "qty", "uom")
@@ -25,6 +25,15 @@ def scoped_card(job_card: str):
 		if card.get(field) != wanted:
 			frappe.throw(_("This job is not yours."), frappe.PermissionError)
 	return card
+
+
+def _scoped_once(client_id: str, action: str, job_card: str, fn) -> dict:
+	"""`once` for a card within scope. A resend of this user's own tap gets the stored result without
+	a new scope check: the first run may have taken the card out of scope (finish submits it)."""
+	user, _employee = _supervisor()
+	if not frappe.db.exists("Worker App Action", {"client_id": canonical_id(client_id), "user": user}):
+		scoped_card(job_card)
+	return once(client_id, action, job_card, fn)
 
 
 def _lines(rows: list[dict]) -> list[dict]:
@@ -44,8 +53,7 @@ def card_materials(job_card: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def issue(job_card: str, rows: str | list, client_id: str, phone_now: str | None = None) -> dict:
 	"""Issue the card's materials from the default store; `rows` is [{item_code, qty}]."""
-	scoped_card(job_card)
-	return once(
+	return _scoped_once(
 		client_id,
 		"issue",
 		job_card,
@@ -56,8 +64,7 @@ def issue(job_card: str, rows: str | list, client_id: str, phone_now: str | None
 @frappe.whitelist(methods=["POST"])
 def return_items(job_card: str, rows: str | list, client_id: str, phone_now: str | None = None) -> dict:
 	"""Return unused materials from the card's work store; `rows` is [{item_code, qty}]."""
-	scoped_card(job_card)
-	return once(
+	return _scoped_once(
 		client_id,
 		"return",
 		job_card,
@@ -88,23 +95,22 @@ def places(job_card: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def move(job_card: str, workstation: str, client_id: str, phone_now: str | None = None) -> dict:
 	"""Move the card to another place, with that place's work store."""
-	card = scoped_card(job_card)
 
 	def run() -> dict:
+		card = frappe.get_doc("Job Card", job_card)
 		wip = production.get_wip(card.company, workstation)
 		if not wip:
 			frappe.throw(_("This place has no work store. Ask the office."))
 		production.change_wip(job_card, workstation, wip)
 		return {"workstation": workstation}
 
-	return once(client_id, "place", job_card, run)
+	return _scoped_once(client_id, "place", job_card, run)
 
 
 @frappe.whitelist(methods=["POST"])
 def finish(job_card: str, client_id: str, phone_now: str | None = None) -> dict:
 	"""Finish the card's operation: stop its timers, submit it and make its output."""
-	scoped_card(job_card)
-	return once(
+	return _scoped_once(
 		client_id,
 		"finish",
 		job_card,

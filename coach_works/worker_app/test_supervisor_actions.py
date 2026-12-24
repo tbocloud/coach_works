@@ -2,7 +2,7 @@ import frappe
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
-from coach_works.services.test_production import STORE, log_time, stock_qty
+from coach_works.services.test_production import STORE, card_item_transferred, log_time, stock_qty
 from coach_works.setup.roles import sync_permissions, sync_roles
 from coach_works.tests.factory import (
 	COMPANY,
@@ -88,7 +88,7 @@ class TestSupervisorActions(ERPNextTestSuite):
 		again = actions.issue(self.card_b, rows, client_id)
 		self.assertEqual(again["entry"], first["entry"])
 		self.assertEqual(self.entries(self.card_b), 1)
-		self.assertEqual(frappe.db.get_value("Job Card", self.card_b, "transferred_qty"), 2)
+		self.assertEqual(card_item_transferred(self.card_b, ELECTRICAL), 2)
 
 	def test_refused_issue_does_not_block_new_tap(self):
 		self.move_stock_away(ELECTRICAL)
@@ -152,6 +152,9 @@ class TestSupervisorActions(ERPNextTestSuite):
 		self.assertEqual(frappe.get_doc("Stock Entry", result["entry"]).purpose, "Manufacture")
 		# a resend does not finish twice
 		self.assertEqual(actions.finish(self.card_a, client_id)["entry"], result["entry"])
+		# a new tap on the finished card is out of scope
+		with self.assertRaises(frappe.PermissionError):
+			actions.finish(self.card_a, new_id())
 
 	def test_actions_refuse_other_supervisors_card(self):
 		card = self.other_card
@@ -170,12 +173,14 @@ class TestSupervisorActions(ERPNextTestSuite):
 		self.assertEqual(self.entries(card), 1)  # only Start Work's own issue
 
 	def test_manager_may_act_on_any_card_of_the_company(self):
+		frappe.set_user("Administrator")
 		manager_user, _manager = make_worker("Coach Test Act Manager", ["Coach Manager"])
 		frappe.set_user(manager_user)
 		self.assertTrue(actions.card_materials(self.other_card)["issue"] == [])
 		self.assertTrue(actions.card_materials(self.card_b)["issue"])
 
 	def test_worker_cannot_call(self):
+		frappe.set_user("Administrator")
 		worker_user, _worker = make_worker("Coach Test Act Worker", ["Coach Worker"])
 		frappe.set_user(worker_user)
 		for call in (
