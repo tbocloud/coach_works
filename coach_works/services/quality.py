@@ -1,9 +1,10 @@
 """Quality Check: the paper checklist as a Quality Inspection of the job's finished build.
 
 `start_qc` makes the draft inspection from the job's checklist template, with every point blank.
-Every point is marked OK (Accepted) or NOT OK (Rejected) by hand, and none may be blank on submit. The events in `coach_works.events` map the overall
-result to the inspection's status, refuse PASS while a point is NOT OK, tag each NOT OK point to
-the workers of its operation, and move the job to Ready on a submitted PASS.
+Every point is marked OK (Accepted) or NOT OK (Rejected) by hand, and none may be blank on submit.
+The events in `coach_works.events` map the overall result to the inspection's status, refuse PASS
+while a point is NOT OK, tag each NOT OK point to the workers of its operation, and move the job
+to Ready on a submitted PASS.
 """
 
 import frappe
