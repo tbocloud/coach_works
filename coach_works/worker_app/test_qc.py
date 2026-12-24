@@ -122,13 +122,26 @@ class TestWorkerQc(ERPNextTestSuite):
 		self.assertTrue(unknown["refused"])
 		self.assertEqual(unknown["reason"], "This point is not on this checklist. Open the checklist again.")
 
+	def test_save_qc_clears_a_result_picked_on_the_desk(self):
+		opened = self.open()
+		# PASS picked and saved on the desk, not submitted
+		frappe.db.set_value("Quality Inspection", opened["inspection"], "overall_result", "PASS")
+		reading = self.points(opened)[ELECTRICAL_POINT]["reading"]
+		saved = qc.save_qc(opened["inspection"], [{"reading": reading, "status": "NOT OK"}], new_id())
+		self.assertEqual(saved, {"ok": True, "saved": 1})
+		self.assertFalse(self.inspection(opened).overall_result)
+		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT), "Rejected")
+
 	def test_submit_pass_with_not_ok_is_refused_marks_kept(self):
 		opened = self.open()
 		marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
 		result = qc.submit_qc(opened["inspection"], marks, "PASS", new_id())
 		self.assertFalse(result["ok"])
 		self.assertIn("is NOT OK, so the result cannot be PASS.", result["reason"])
-		self.assertEqual(self.inspection(opened).docstatus, 0)
+		qi = self.inspection(opened)
+		self.assertEqual(qi.docstatus, 0)
+		self.assertFalse(qi.overall_result)
+		self.assertFalse(qi.qc_approved_by)
 		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT), "Rejected")
 		self.assertEqual(self.listed()["marked"], 54)
 		self.assertEqual(self.stage(), "Quality Check")

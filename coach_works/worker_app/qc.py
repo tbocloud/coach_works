@@ -116,10 +116,12 @@ def qc_jobs() -> dict:
 	drafts = _drafts(jobs)
 	statuses: dict[str, list] = {name: [] for name in drafts.values()}
 	if drafts:
-		for row in frappe.get_all(
+		for row in frappe.get_list(
 			"Quality Inspection Reading",
+			parent_doctype="Quality Inspection",
 			filters={"parenttype": "Quality Inspection", "parent": ["in", list(statuses)]},
 			fields=["parent", "status"],
+			limit_page_length=0,
 		):
 			statuses[row.parent].append(row.status)
 	vehicles = _vehicles(jobs)
@@ -177,6 +179,8 @@ def save_qc(inspection: str, marks: str | list, client_id: str, phone_now: str |
 		qi = frappe.get_doc("Quality Inspection", inspection)
 		_require_draft(qi)
 		saved = _apply(qi, marks)
+		# a result picked on the desk but not submitted: PASS would refuse every save with a NOT OK point
+		qi.overall_result = ""
 		qi.save()
 		return {"saved": saved}
 
