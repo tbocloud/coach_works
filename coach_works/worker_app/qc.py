@@ -169,11 +169,6 @@ def open_qc(job: str) -> dict:
 	else:
 		# makes the draft, or refuses a job that is not at Quality Check
 		qi = frappe.get_doc("Quality Inspection", start_qc(job))
-	if not draft:
-		# ERPNext starts every point as Accepted; on the phone each one is marked by hand
-		for row in qi.readings:
-			row.status = ""
-		qi.save()
 
 	sections: dict[str, list] = {}
 	for row in qi.readings:

@@ -15,6 +15,7 @@ from coach_works.tests.factory import (
 	make_expense_account,
 	make_ordered_job,
 	make_warranty_job,
+	mark_all_ok,
 	setup_coach_settings,
 )
 
@@ -39,7 +40,7 @@ class TestWarranty(ERPNextTestSuite):
 		return frappe.db.get_value("Coach Job", self.job.name, "stage")
 
 	def submit_qc(self, result):
-		qi = frappe.get_doc("Quality Inspection", start_qc(self.job.name))
+		qi = mark_all_ok(frappe.get_doc("Quality Inspection", start_qc(self.job.name)))
 		qi.overall_result = result
 		qi.submit()
 		return qi

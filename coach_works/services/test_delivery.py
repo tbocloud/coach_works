@@ -8,7 +8,13 @@ from coach_works.services.delivery import deliver, has_qc_pass, make_invoice
 from coach_works.services.quality import start_qc
 from coach_works.services.stage import set_stage
 from coach_works.setup import qc_templates
-from coach_works.tests.factory import finish_job, make_advance, make_ordered_job, setup_coach_settings
+from coach_works.tests.factory import (
+	finish_job,
+	make_advance,
+	make_ordered_job,
+	mark_all_ok,
+	setup_coach_settings,
+)
 
 FG_WAREHOUSE = "Finished Goods - _TC"
 
@@ -25,7 +31,7 @@ class TestDelivery(ERPNextTestSuite):
 		return frappe.db.get_value("Coach Job", self.job.name, "stage")
 
 	def submit_qc(self, result):
-		qi = frappe.get_doc("Quality Inspection", start_qc(self.job.name))
+		qi = mark_all_ok(frappe.get_doc("Quality Inspection", start_qc(self.job.name)))
 		qi.overall_result = result
 		qi.submit()
 		return qi

@@ -9,6 +9,7 @@ from coach_works.tests.factory import (
 	make_operation,
 	make_ordered_job,
 	make_workstation,
+	mark_all_ok,
 	setup_coach_settings,
 )
 
@@ -90,6 +91,34 @@ class TestQualityInspection(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError):
 			start_qc(self.job.name)
 
+	def test_checklist_starts_blank_and_a_blank_point_stops_submit(self):
+		self.to_quality_check()
+		name = start_qc(self.job.name)
+		qi = frappe.get_doc("Quality Inspection", name)
+		self.assertEqual({row.status or "" for row in qi.readings}, {""})
+		for result in ("PASS", "FAIL"):
+			qi = frappe.get_doc("Quality Inspection", name)
+			qi.overall_result = result
+			with self.assertRaises(frappe.ValidationError) as caught:
+				qi.submit()
+			self.assertIn("Mark every point OK or NOT OK first.", str(caught.exception))
+			self.assertIn("(+51)", str(caught.exception))
+
+		# marked in part and saved: the marks stay, the rest is still blank
+		qi = frappe.get_doc("Quality Inspection", name)
+		self.reading(qi, ELECTRICAL_POINT).status = "Accepted"
+		qi.save()
+		qi = frappe.get_doc("Quality Inspection", start_qc(self.job.name))
+		self.assertEqual([row.specification for row in qi.readings if row.status], [ELECTRICAL_POINT])
+
+		mark_all_ok(qi)
+		self.reading(qi, ELECTRICAL_POINT).status = ""
+		qi.overall_result = "PASS"
+		with self.assertRaises(frappe.ValidationError) as caught:
+			qi.submit()
+		self.assertIn(f"Not marked: {ELECTRICAL_POINT}.", str(caught.exception))
+		self.assertEqual(frappe.db.get_value("Coach Job", self.job.name, "stage"), "Quality Check")
+
 	def test_pass_with_not_ok_is_refused(self):
 		self.to_quality_check()
 		qi = self.new_inspection()
@@ -109,7 +138,7 @@ class TestQualityInspection(ERPNextTestSuite):
 
 	def test_not_ok_tags_workers(self):
 		self.to_quality_check()
-		qi = self.new_inspection()
+		qi = mark_all_ok(self.new_inspection())
 		self.reading(qi, ELECTRICAL_POINT).status = "Rejected"
 		qi.overall_result = "FAIL"
 		qi.save()
@@ -158,6 +187,7 @@ class TestQualityInspection(ERPNextTestSuite):
 		self.assertEqual(qi.coach_job, self.job.name)
 		self.assertEqual(len(qi.readings), 54)
 
+		mark_all_ok(qi)
 		qi.overall_result = "PASS"
 		qi.submit()
 		self.assertEqual(qi.status, "Accepted")

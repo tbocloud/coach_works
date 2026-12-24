@@ -363,6 +363,13 @@ def finish_job(
 	return work_order
 
 
+def mark_all_ok(qi):
+	"""Every point of a checklist marked OK, as the inspector does by hand; not saved."""
+	for reading in qi.readings:
+		reading.status = "Accepted"
+	return qi
+
+
 def make_advance(sales_order, amount):
 	"""A submitted Payment Entry of `amount` against the Sales Order (an advance)."""
 	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry

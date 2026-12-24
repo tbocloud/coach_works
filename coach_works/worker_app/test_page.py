@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 import re
@@ -14,6 +15,53 @@ BUNDLE_JS = re.compile(r'<script[^>]+src="[^"]*cw\.bundle\.[\w.]*js"')
 BUNDLE_CSS = re.compile(r'<link[^>]+href="[^"]*cw\.bundle\.[\w.]*css"')
 METHOD_PATH = re.compile(r'"(coach_works\.worker_app\.[\w.]+)"')
 BOOT = re.compile(r'<script type="application/json" id="cwp-boot">(.*?)</script>', re.S)
+
+
+# "English": "Malayalam", as server_texts.js lists them
+SERVER_TEXT = re.compile(r'^\t("(?:[^"\\]|\\.)*"):\s*("(?:[^"\\]|\\.)*"),$', re.M)
+PLACEHOLDER = re.compile(r"\{\d+\}")
+# code outside worker_app that the phone's calls run: file -> its functions (None: all)
+PHONE_SERVICES = {
+	"services/production.py": {
+		"get_wip",
+		"issue_materials",
+		"_transfer_entry",
+		"set_missing_values",
+		"_refuse_shortage",
+		"return_materials",
+		"change_wip",
+		"finish_operation",
+		"require_operating_cost_account",
+		"_check_warehouse",
+		"_refuse_finished",
+		"_refuse_out_of_order",
+	},
+	"services/quality.py": {"start_qc", "final_job_card", "check_result"},
+	"services/company.py": {"get_company_settings"},
+	"events.py": {"job_card_validate", "_check_may_log"},
+}
+
+
+def refusals(path: str, functions: set | None = None) -> set[str]:
+	"""The texts a file's `frappe.throw(...)` calls can show, without their titles."""
+	with open(path, encoding="utf-8") as source:
+		tree = ast.parse(source.read())
+	roots = [tree]
+	if functions is not None:
+		roots = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in functions]
+		missing = functions - {node.name for node in roots}
+		if missing:
+			raise AssertionError(f"{path} has no {missing}")
+	texts = set()
+	for root in roots:
+		for call in ast.walk(root):
+			if not (isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "throw" and call.args):
+				continue
+			for node in ast.walk(call.args[0]):
+				if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_":
+					if isinstance(node.args[0], ast.Constant):
+						texts.add(node.args[0].value)
+	return texts
 
 
 class TestWorkerPage(ERPNextTestSuite):
@@ -127,6 +175,28 @@ class TestWorkerPage(ERPNextTestSuite):
 		path = frappe.get_app_path("coach_works", "public", "js", "worker_app", name)
 		with open(path, encoding="utf-8") as source:
 			return source.read()
+
+	def test_refusals_the_phone_can_get_are_in_malayalam(self):
+		texts = {
+			json.loads(en): json.loads(ml)
+			for en, ml in SERVER_TEXT.findall(self.app_source("server_texts.js"))
+		}
+		self.assertGreater(len(texts), 60)
+		app = frappe.get_app_path("coach_works")
+		folder = os.path.join(app, "worker_app")
+		wanted = set()
+		for name in os.listdir(folder):
+			if name.endswith(".py") and not name.startswith("test_"):
+				wanted |= refusals(os.path.join(folder, name))
+		for name, functions in PHONE_SERVICES.items():
+			wanted |= refusals(os.path.join(app, *name.split("/")), functions)
+		self.assertIn("This job is not yours.", wanted)
+		self.assertEqual(sorted(wanted - set(texts)), [])
+		for english, malayalam in texts.items():
+			self.assertRegex(malayalam, "[\u0d00-\u0d7f]", english)
+			self.assertLessEqual(
+				set(PLACEHOLDER.findall(malayalam)), set(PLACEHOLDER.findall(english)), english
+			)
 
 	def test_bundle_calls_whitelisted_methods(self):
 		paths = set(METHOD_PATH.findall(self.app_source("queue.js")))
