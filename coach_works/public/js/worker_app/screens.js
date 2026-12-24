@@ -1,6 +1,7 @@
 // The screens of the phone page: login, the worker's cards, and the supervisor's cards by place.
 // Server and user text is only ever put on the page as text (h() makes text nodes), never as HTML.
 import { LANGS, getLang, setLang, t } from "./strings";
+import { serverText } from "./server_texts";
 import * as store from "./store";
 import * as queue from "./queue";
 import { resizePhoto } from "./photo";
@@ -391,7 +392,7 @@ function banner() {
 				{ class: "cwp-banner cwp-banner-refused", role: "alert" },
 				h("strong", null, t("not_sent")),
 				h("div", null, [actionName(row.method), row.label].filter(Boolean).join(" · ")),
-				row.reason ? h("div", { class: "cwp-reason" }, queue.plainText(row.reason)) : null,
+				row.reason ? h("div", { class: "cwp-reason" }, reasonText(row.reason)) : null,
 				h(
 					"button",
 					{
@@ -436,6 +437,11 @@ function tick() {
 	}
 }
 
+// Why the server refused an action, as it is stored: in English, maybe with markup
+function reasonText(reason) {
+	return serverText(queue.plainText(reason));
+}
+
 // Keep (or, if the phone cannot keep it, send at once) an action. Resolves with null when it is
 // done, or with the text to show when nothing was saved, so the person can try again.
 async function saveAction(method, args, extra) {
@@ -451,7 +457,7 @@ async function saveAction(method, args, extra) {
 	const answer = result.direct;
 	if (answer) {
 		// sent at once: show what the server said, as the queue banner would
-		if (answer.refused) infoSheet(`${t("not_sent")} ${queue.plainText(answer.reason)}`.trim());
+		if (answer.refused) infoSheet(`${t("not_sent")} ${reasonText(answer.reason)}`.trim());
 		else if (answer.photoFailed) {
 			infoSheet(t(method === "log_for" ? "log_photo_not_sent" : "photo_not_sent"));
 		}
@@ -895,11 +901,7 @@ function supervisorScreen() {
 											.join(" · ")
 									),
 									row.reason
-										? h(
-												"div",
-												{ class: "cwp-reason" },
-												queue.plainText(row.reason)
-										  )
+										? h("div", { class: "cwp-reason" }, reasonText(row.reason))
 										: null
 								)
 							)
@@ -1190,6 +1192,7 @@ export async function startApp(root) {
 	queue.configure({
 		csrfToken: state.boot.csrf_token,
 		text: t,
+		serverText,
 		onChange: refreshRows,
 		onAuthLost: () => {
 			state.needLogin = true;

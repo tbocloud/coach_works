@@ -839,6 +839,8 @@ def _pass_quality_check(job: str) -> None:
 	from coach_works.services.quality import start_qc
 
 	qi = frappe.get_doc("Quality Inspection", start_qc(job))
+	for reading in qi.readings:
+		reading.status = "Accepted"
 	qi.overall_result = "PASS"
 	qi.submit()  # a submitted PASS moves the job to Ready
 

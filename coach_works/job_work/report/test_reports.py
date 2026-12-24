@@ -19,6 +19,7 @@ from coach_works.tests.factory import (
 	make_user,
 	make_warranty_job,
 	make_workstation,
+	mark_all_ok,
 	setup_coach_settings,
 )
 
@@ -72,11 +73,11 @@ class TestReports(ERPNextTestSuite):
 		)
 
 		# a FAIL with one Electrical point NOT OK, then a PASS
-		qi = frappe.get_doc("Quality Inspection", start_qc(self.original.name))
+		qi = mark_all_ok(frappe.get_doc("Quality Inspection", start_qc(self.original.name)))
 		next(row for row in qi.readings if row.specification == ELECTRICAL_POINT).status = "Rejected"
 		qi.overall_result = "FAIL"
 		qi.submit()
-		qi = frappe.get_doc("Quality Inspection", start_qc(self.original.name))
+		qi = mark_all_ok(frappe.get_doc("Quality Inspection", start_qc(self.original.name)))
 		qi.overall_result = "PASS"
 		qi.submit()
 

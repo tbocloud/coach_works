@@ -1,9 +1,10 @@
 """Quality Check: the paper checklist as a Quality Inspection of the job's finished build.
 
-`start_qc` makes the draft inspection from the job's checklist template. Every point is marked
-OK (Accepted) or NOT OK (Rejected) by hand. The events in `coach_works.events` map the overall
-result to the inspection's status, refuse PASS while a point is NOT OK, tag each NOT OK point to
-the workers of its operation, and move the job to Ready on a submitted PASS.
+`start_qc` makes the draft inspection from the job's checklist template, with every point blank.
+Every point is marked OK (Accepted) or NOT OK (Rejected) by hand, and none may be blank on submit.
+The events in `coach_works.events` map the overall result to the inspection's status, refuse PASS
+while a point is NOT OK, tag each NOT OK point to the workers of its operation, and move the job
+to Ready on a submitted PASS.
 """
 
 import frappe
@@ -68,6 +69,9 @@ def start_qc(job: str) -> str:
 	)
 	qi.get_item_specification_details()
 	set_manual(qi)
+	for reading in qi.readings:
+		# ERPNext starts every point as Accepted: the checklist could be passed without looking
+		reading.status = ""
 	qi.insert()
 	return qi.name
 
@@ -115,9 +119,17 @@ def set_manual(qi) -> None:
 
 
 def check_result(qi) -> None:
-	"""Overall result -> status; PASS only when every point is OK."""
+	"""Overall result -> status; no blank point on submit; PASS only when every point is OK."""
 	if qi.docstatus == 1 and not qi.get("overall_result"):
 		frappe.throw(_("Pick the Overall Result: PASS, FAIL or REWORK REQUIRED."), title=_("Result missing"))
+	if qi.docstatus == 1:
+		blank = [reading.specification for reading in qi.readings if not reading.status]
+		if blank:
+			names = ", ".join(blank[:3]) + (f" (+{len(blank) - 3})" if len(blank) > 3 else "")
+			frappe.throw(
+				_("Mark every point OK or NOT OK first. Not marked: {0}.").format(names),
+				title=_("Points not marked"),
+			)
 	if not qi.get("overall_result"):
 		return
 	if qi.overall_result == PASS:

@@ -64,6 +64,8 @@ const config = {
 	onSent: () => {},
 	// the text for a key, in the current language
 	text: (key) => key,
+	// a text of the server, in the current language
+	serverText: (text) => text,
 };
 let flushing = false;
 let flushAgain = false;
@@ -145,12 +147,12 @@ export function plainText(text) {
 }
 
 export class CallError extends Error {
-	constructor(kind, message, status) {
+	constructor(kind, message, status, text = message) {
 		super(message || kind);
 		// "network" | "server" | "auth" | "refused", and from callOnline "offline" | "unknown"
 		this.kind = kind;
-		// the server's own words, when it sent any
-		this.text = message || null;
+		// the server's own words, when it sent any; `message` has them in the phone's language
+		this.text = text || null;
 		this.status = status;
 	}
 }
@@ -205,10 +207,11 @@ async function post(method, body, headers, options = {}) {
 		data = null;
 	}
 	if (response.ok) return data ? data.message : null;
-	const message = serverMessage(data);
+	const text = serverMessage(data);
+	const message = text && config.serverText(text);
 	const excType = data && data.exc_type;
 	if (response.status >= 500 || response.status === TOO_MANY_REQUESTS) {
-		throw new CallError("server", message || serverErrorText(), response.status);
+		throw new CallError("server", message || serverErrorText(), response.status, text);
 	}
 	const sessionGone =
 		response.status === FORBIDDEN ||
@@ -216,9 +219,9 @@ async function post(method, body, headers, options = {}) {
 		excType === "SessionExpired" ||
 		(response.status === 401 && !options.isLogin);
 	if (sessionGone) {
-		throw new CallError("auth", message, response.status);
+		throw new CallError("auth", message, response.status, text);
 	}
-	throw new CallError("refused", message || serverErrorText(), response.status);
+	throw new CallError("refused", message || serverErrorText(), response.status, text);
 }
 
 // A direct call (not queued): resolves with `message`, or throws a CallError
@@ -277,7 +280,8 @@ async function postOnline(send, deadline, tryLimit = Infinity) {
 	} catch (error) {
 		if (error.kind !== "auth") throw error;
 		if (!(await sessionIsGone(error, deadline))) {
-			throw new CallError("refused", error.text || serverErrorText(), error.status);
+			const message = error.text && config.serverText(error.text);
+			throw new CallError("refused", message || serverErrorText(), error.status, error.text);
 		}
 		config.onAuthLost();
 		throw new CallError("auth", config.text("login_again"), error.status);
@@ -389,7 +393,13 @@ export async function callOnline(method, args, { basis = null, id = null, resend
 				return answer;
 			}
 			if (answer && answer.refused) {
-				throw new CallError("refused", plainText(answer.reason) || serverErrorText());
+				const text = plainText(answer.reason);
+				throw new CallError(
+					"refused",
+					config.serverText(text) || serverErrorText(),
+					undefined,
+					text
+				);
 			}
 			// pending on the server, or the answer was cut off on its way
 		} catch (error) {
@@ -593,7 +603,7 @@ export async function flush() {
 					// given up: it shows as "not sent" and the rows after it go on
 					answer = { ok: false, refused: true, reason: config.text("server_gave_up") };
 				} else {
-					answer = { ok: false, refused: true, reason: error.message };
+					answer = { ok: false, refused: true, reason: error.text };
 				}
 			}
 			if (answer && answer.ok) {

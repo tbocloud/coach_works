@@ -86,6 +86,12 @@ class TestWorkerQc(ERPNextTestSuite):
 		qc.save_qc(opened["inspection"], [{"reading": point["reading"], "status": "OK"}], new_id())
 		self.assertEqual(self.listed()["marked"], 1)
 
+	def test_open_qc_of_a_checklist_started_on_the_desk_is_blank_too(self):
+		draft = test_quality.start_qc(self.job.name)
+		opened = self.open()
+		self.assertEqual(opened["inspection"], draft)
+		self.assertEqual({point["status"] for point in self.points(opened).values()}, {""})
+
 	def test_open_qc_groups_points_by_section(self):
 		opened = self.open()
 		self.assertEqual(set(opened), {"inspection", "job", "vehicle", "sections"})
