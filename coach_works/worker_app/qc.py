@@ -235,6 +235,14 @@ def submit_qc(
 	def run() -> dict:
 		qi = frappe.get_doc("Quality Inspection", inspection)
 		_require_draft(qi)
+		# additional work may have started since the checklist was opened; a PASS would not move the job
+		stage = frappe.db.get_value("Coach Job", qi.coach_job, "stage")
+		if stage != QC_STAGE:
+			frappe.throw(
+				_("Quality Check can be submitted when all the work is finished. This job is at {0}.").format(
+					frappe.bold(_(stage))
+				)
+			)
 		if any(row.status not in STATUS_MARK for row in qi.readings):
 			frappe.throw(_("Mark every point first."))
 		if result not in RESULT_STATUS:
@@ -250,6 +258,7 @@ def submit_qc(
 @frappe.whitelist(methods=["POST"])
 def attach_qc_photo(inspection: str, reading: str) -> dict:
 	"""The photo of a NOT OK point. Not run through once(): a resend only replaces the photo."""
+	lock_row("Quality Inspection", inspection)
 	qi = _scoped_inspection(inspection)
 	_require_draft(qi)
 	row = _reading(qi, reading)

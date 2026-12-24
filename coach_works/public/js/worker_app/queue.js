@@ -7,7 +7,8 @@
 //   5 s, 15 s, 60 s, then every 2 minutes; after 10 tries it is marked "not sent". While a row
 //   waits for its next try, the rows after it wait too, so the order is kept;
 // - {ok: false, refused: true} marks the row "not sent" with the server's reason, until dismissed;
-// - {ok: false, pending: true} (the same id is still running on the server) is tried again later;
+// - {ok: false, pending: true} (the same id is still running on the server, or someone else changed
+//   the same card at that moment and nothing was done) is tried again later, with the same id;
 // - HTTP 403, or a stale CSRF token, means the session is gone: the login screen shows, the queue stays;
 // - a photo is sent only after its Stop or logged work went through; when that is refused, its
 //   photo is dropped.
@@ -47,9 +48,14 @@ const TOO_MANY_REQUESTS = 429;
 const FORBIDDEN = 403;
 // callOnline: the waits between its tries, and how long one try may take
 const ONLINE_WAITS_MS = [1000, 3000, 6000];
-const ONLINE_TIMEOUT_MS = 60 * 1000;
+const ONLINE_TRY_MS = 20 * 1000;
+// how long one tap may take in all, with every try, wait and session check
+const ONLINE_TOTAL_MS = 60 * 1000;
 // a photo takes longer on a slow network
-const UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
+const UPLOAD_TOTAL_MS = 3 * 60 * 1000;
+// asking whether the session is gone gets at least this long, also at the end of a tap: a wrong
+// guess would tell the person that a lost session is a refusal
+const SESSION_CHECK_MIN_MS = 5 * 1000;
 
 const config = {
 	csrfToken: null,
@@ -232,8 +238,17 @@ export function login(phone, pin) {
 
 // ---------- online only: stock moves, place, finish, QC ----------
 
+// The moment `ms` from now, on a clock that does not jump when the phone's time is set
+function deadlineIn(ms) {
+	return performance.now() + ms;
+}
+
+function timeLeft(deadline) {
+	return Math.max(deadline - performance.now(), 0);
+}
+
 // send(options) makes the request; it is given up after `limit` ms
-async function inTime(send, limit = ONLINE_TIMEOUT_MS) {
+async function inTime(send, limit) {
 	const abort = new AbortController();
 	const timer = setTimeout(() => abort.abort(), limit);
 	try {
@@ -245,22 +260,23 @@ async function inTime(send, limit = ONLINE_TIMEOUT_MS) {
 
 // Only a logged-in user may ask who they are, so this tells a lost session from a 403 that
 // refuses the record ("This job is not yours.")
-async function sessionIsGone(error) {
+async function sessionIsGone(error, deadline) {
 	if (error.status !== FORBIDDEN) return true;
+	const limit = Math.min(ONLINE_TRY_MS, Math.max(timeLeft(deadline), SESSION_CHECK_MIN_MS));
 	try {
-		await inTime((options) => call("logged_user", null, options));
+		await inTime((options) => call("logged_user", null, options), limit);
 		return false;
 	} catch (e) {
 		return e.kind === "auth";
 	}
 }
 
-async function postOnline(send, limit) {
+async function postOnline(send, deadline, tryLimit = Infinity) {
 	try {
-		return await inTime(send, limit);
+		return await inTime(send, Math.min(tryLimit, timeLeft(deadline)));
 	} catch (error) {
 		if (error.kind !== "auth") throw error;
-		if (!(await sessionIsGone(error))) {
+		if (!(await sessionIsGone(error, deadline))) {
 			throw new CallError("refused", error.text || serverErrorText(), error.status);
 		}
 		config.onAuthLost();
@@ -279,11 +295,11 @@ function refuseOffline() {
 
 // One try, for what may safely be done twice. Resolves with the answer, or throws a CallError
 // whose message can be shown as it is.
-async function sendOnline(send, limit) {
+async function sendOnline(send, totalMs) {
 	refuseOffline();
 	let answer;
 	try {
-		answer = await postOnline(send, limit);
+		answer = await postOnline(send, deadlineIn(totalMs));
 	} catch (error) {
 		throw error.kind === "network" ? needsNetwork("network") : error;
 	}
@@ -294,7 +310,7 @@ async function sendOnline(send, limit) {
 
 // Read something fresh from the server
 export function readOnline(method, args) {
-	return sendOnline((options) => call(method, args, options));
+	return sendOnline((options) => call(method, args, options), ONLINE_TOTAL_MS);
 }
 
 // Send a photo now; it is never queued. Only for a method where a second send of the same photo
@@ -302,7 +318,7 @@ export function readOnline(method, args) {
 export function uploadOnline(method, fields, photo) {
 	return sendOnline(
 		(options) => post(METHODS[method], photoForm(fields, photo), {}, options),
-		UPLOAD_TIMEOUT_MS
+		UPLOAD_TOTAL_MS
 	);
 }
 
@@ -338,7 +354,7 @@ const SCOPE_OF = { return_items: "issue" };
 // - "offline": no network, nothing was sent;
 // - "refused" or "server": the server answered that it was not done (its own text);
 // - "auth": the session is gone, the login screen is shown;
-// - "unknown": no answer came after several tries, so it may or may not be done.
+// - "unknown": no answer came after several tries or about a minute, so it may or may not be done.
 //
 // Every try of one tap carries the same client_id, so the server does it once. The id is kept
 // until an answer comes: after "unknown", the next tap that sends the same thing reuses it. A
@@ -359,11 +375,14 @@ export async function callOnline(method, args, { basis = null, id = null, resend
 	const clientId = ids.get(payload) || id || newId();
 	ids.set(payload, clientId);
 	let serverText = "";
+	const deadline = deadlineIn(ONLINE_TOTAL_MS);
 
 	for (let tries = 0; ; tries++) {
 		try {
-			const answer = await postOnline((options) =>
-				call(method, { ...args, client_id: clientId }, options)
+			const answer = await postOnline(
+				(options) => call(method, { ...args, client_id: clientId }, options),
+				deadline,
+				ONLINE_TRY_MS
 			);
 			if (answer && answer.ok) {
 				unanswered.delete(scope);
@@ -372,7 +391,7 @@ export async function callOnline(method, args, { basis = null, id = null, resend
 			if (answer && answer.refused) {
 				throw new CallError("refused", plainText(answer.reason) || serverErrorText());
 			}
-			// still running on the server, or the answer was cut off on its way
+			// pending on the server, or the answer was cut off on its way
 		} catch (error) {
 			// a plain 500 was rolled back by the server; but a resend may get one only because it
 			// waited too long for the first send, and a gateway's 502-504 says nothing about it
@@ -382,11 +401,12 @@ export async function callOnline(method, args, { basis = null, id = null, resend
 			serverText = error.status === 500 ? error.message : "";
 		}
 		mayBeRunning = true;
-		if (tries >= ONLINE_WAITS_MS.length) {
+		const wait = ONLINE_WAITS_MS[tries];
+		if (wait === undefined || wait >= timeLeft(deadline)) {
 			const lines = [serverText, config.text("result_unknown")];
 			throw new CallError("unknown", lines.filter(Boolean).join("\n"));
 		}
-		await new Promise((resolve) => setTimeout(resolve, ONLINE_WAITS_MS[tries]));
+		await new Promise((resolve) => setTimeout(resolve, wait));
 	}
 }
 
@@ -451,11 +471,14 @@ function makeRows(method, args, extra) {
 async function sendNow(rows) {
 	const [row, photoRow] = rows;
 	const answer = await send(row);
+	// not done yet, and nothing here would send it again: the person has to
+	if (answer && answer.pending) throw new CallError("server", serverErrorText());
 	if (answer && answer.ok) {
 		sentRows.push({ ...row, seq: Date.now(), photo: null, sentAt: Date.now() });
 		if (photoRow) {
 			try {
-				await send(photoRow);
+				const photoAnswer = await send(photoRow);
+				if (!photoAnswer || !photoAnswer.ok) return { ...answer, photoFailed: true };
 			} catch (e) {
 				return { ...answer, photoFailed: true };
 			}

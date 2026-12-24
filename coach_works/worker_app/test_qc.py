@@ -7,10 +7,12 @@ from PIL import Image
 from werkzeug.test import EnvironBuilder
 
 from coach_works.services import test_quality
+from coach_works.services.production import finish_operation, issue_materials
+from coach_works.services.test_production import STORE, log_time
 from coach_works.setup.roles import sync_permissions, sync_roles
-from coach_works.tests.factory import make_worker
-from coach_works.worker_app import qc
-from coach_works.worker_app.test_api import new_id
+from coach_works.tests.factory import make_ordered_job, make_worker
+from coach_works.worker_app import qc, supervisor_actions
+from coach_works.worker_app.test_api import job_cards, new_id
 from coach_works.worker_app.test_queue import queries_of
 from coach_works.worker_app.test_supervisor_actions import NOT_YOURS
 
@@ -161,6 +163,58 @@ class TestWorkerQc(ERPNextTestSuite):
 		refused = qc.save_qc(opened["inspection"], marks, new_id())
 		self.assertEqual(refused["reason"], "This Quality Check is already submitted.")
 
+	def test_after_a_fail_the_job_waits_for_a_new_blank_checklist(self):
+		opened = self.open()
+		marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
+		self.assertTrue(qc.submit_qc(opened["inspection"], marks, "FAIL", new_id())["ok"])
+		row = self.listed()
+		self.assertEqual((row["inspection"], row["marked"], row["total"]), (None, None, None))
+
+		again = self.open()
+		self.assertNotEqual(again["inspection"], opened["inspection"])
+		self.assertEqual(self.inspection(again).docstatus, 0)
+		points = self.points(again)
+		self.assertEqual(len(points), 54)
+		self.assertEqual({(point["status"], point["photo"]) for point in points.values()}, {("", None)})
+
+	def test_finish_of_the_last_operation_lists_the_job(self):
+		frappe.set_user("Administrator")
+		job, _estimate, _so = make_ordered_job(supervisor=self.supervisor)
+		cards = job_cards(job)
+		for position, card in enumerate(cards):
+			if position:  # Start Work issued the first operation's materials
+				issue_materials(card, STORE)
+			log_time(card, 14 + position)
+			if card != cards[-1]:
+				finish_operation(card)
+
+		frappe.set_user(self.boss_user)
+		self.assertNotIn(job.name, [row["job"] for row in qc.qc_jobs()["jobs"]])
+		finished = supervisor_actions.finish(cards[-1], new_id())
+		self.assertTrue(finished["ok"], finished)
+		self.assertIn(job.name, [row["job"] for row in qc.qc_jobs()["jobs"]])
+
+	def test_submit_refused_when_the_job_left_quality_check_marks_kept(self):
+		opened = self.open()
+		# the office started additional work after the checklist was opened
+		frappe.db.set_value("Coach Job", self.job.name, "stage", "In Work")
+		for result in ("PASS", "FAIL"):
+			refused = qc.submit_qc(opened["inspection"], self.marks(opened), result, new_id())
+			self.assertTrue(refused.get("refused"), refused)
+			self.assertIn("Quality Check can be submitted when all the work is finished.", refused["reason"])
+			self.assertIn("In Work", refused["reason"])
+		self.assertEqual(self.inspection(opened).docstatus, 0)
+		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT), "Accepted")
+		self.assertEqual(self.stage(), "In Work")
+
+	def test_resend_of_a_done_pass_gets_its_result_after_the_job_moved(self):
+		opened = self.open()
+		client_id = new_id()
+		first = qc.submit_qc(opened["inspection"], self.marks(opened), "PASS", client_id)
+		self.assertTrue(first["ok"], first)
+		self.assertEqual(self.stage(), "Ready")
+		self.assertEqual(qc.submit_qc(opened["inspection"], self.marks(opened), "PASS", client_id), first)
+
 	def test_submit_pass_moves_job_to_ready(self):
 		opened = self.open()
 		result = qc.submit_qc(opened["inspection"], self.marks(opened), "PASS", new_id())
@@ -257,6 +311,15 @@ class TestWorkerQc(ERPNextTestSuite):
 		first = queries_of(lambda: qc.submit_qc(opened["inspection"], self.marks(opened), "PASS", new_id()))[
 			0
 		]
+		self.assertIn("tabQuality Inspection", first)
+		self.assertIn("FOR UPDATE", first.upper())
+
+	def test_attach_qc_photo_locks_the_inspection_before_any_other_read(self):
+		opened = self.open()
+		reading = self.points(opened)[ELECTRICAL_POINT]["reading"]
+		qc.save_qc(opened["inspection"], [{"reading": reading, "status": "NOT OK"}], new_id())
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			first = queries_of(lambda: qc.attach_qc_photo(opened["inspection"], reading))[0]
 		self.assertIn("tabQuality Inspection", first)
 		self.assertIn("FOR UPDATE", first.upper())
 

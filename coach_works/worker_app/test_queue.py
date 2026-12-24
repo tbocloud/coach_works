@@ -178,6 +178,50 @@ class TestOnce(ERPNextTestSuite):
 		self.assertTrue(result["refused"])
 		self.assertEqual(frappe.db.get_value("Worker App Action", client_id, "status"), "refused")
 
+	def test_once_every_other_validation_error_is_stored_as_refused(self):
+		frappe.set_user(self.user)
+		for error in (frappe.ValidationError, frappe.MandatoryError, frappe.DocstatusTransitionError):
+			client_id = new_id()
+
+			def fn(error=error):
+				frappe.throw(_("No good"), error)
+
+			result = queue.once(client_id, "start", None, fn)
+			self.assertEqual(result, {"ok": False, "refused": True, "reason": "No good"}, error)
+			self.assertEqual(frappe.db.get_value("Worker App Action", client_id, "status"), "refused")
+			self.assertEqual(queue.once(client_id, "start", None, lambda: {}), result)
+
+	def test_once_document_changed_meanwhile_is_pending_and_the_same_id_runs_again(self):
+		frappe.set_user(self.user)
+		client_id = new_id()
+		todo = {"doctype": "ToDo", "description": "cw-test-mismatch"}
+
+		def overlapped():
+			doc = frappe.get_doc(todo).insert(ignore_permissions=True)
+			# another request saves the same document
+			later = add_days(now_datetime(), 1)
+			frappe.db.set_value("ToDo", doc.name, "modified", later, update_modified=False)
+			doc.save(ignore_permissions=True)
+
+		result = queue.once(client_id, "start", None, overlapped)
+		self.assertEqual(result, {"ok": False, "pending": True})
+		self.assertFalse(frappe.db.exists("ToDo", {"description": todo["description"]}))
+		self.assertFalse(frappe.db.exists("Worker App Action", client_id))
+		self.assertFalse(frappe.local.message_log)
+
+		calls = []
+
+		def fn():
+			calls.append(1)
+			return {"todo": frappe.get_doc(todo).insert(ignore_permissions=True).name}
+
+		first = queue.once(client_id, "start", None, fn)
+		self.assertTrue(first["ok"], first)
+		self.assertEqual(queue.once(client_id, "start", None, fn), first)
+		self.assertEqual(calls, [1])
+		self.assertEqual(frappe.db.count("ToDo", {"description": todo["description"]}), 1)
+		self.assertEqual(frappe.db.get_value("Worker App Action", client_id, "status"), "done")
+
 	def test_once_other_users_id_refused(self):
 		frappe.set_user(self.user)
 		client_id = new_id()

@@ -129,6 +129,9 @@ def _close_running(rows: list, end) -> None:
 			_row(card, name).to_time = to_time
 		try:
 			card.save()
+		except frappe.TimestampMismatchError:
+			# changed by someone else just now: once() has the phone send this Start again
+			raise
 		except frappe.ValidationError:
 			frappe.throw(_("Your earlier job could not be stopped. Ask your supervisor."))
 
