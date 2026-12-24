@@ -403,12 +403,12 @@ def attach_photo(stop_client_id: str) -> dict:
 			frappe.throw(_("This action could not be found."))
 		log = json.loads(stop_action.result or "{}").get("log")
 		if stop_action.action not in ("stop", "log") or stop_action.status != "done" or not log:
-			frappe.throw(_("This photo has no stopped job to go with it."))
+			frappe.throw(_("This photo has no work entry to go with it."))
 		content = _photo_upload()
 		card = _open_card(stop_action.job_card)
 		row = _row(card, log)
 		if not row:
-			frappe.throw(_("This photo has no stopped job to go with it."))
+			frappe.throw(_("This photo has no work entry to go with it."))
 		file = frappe.get_doc(
 			{
 				"doctype": "File",

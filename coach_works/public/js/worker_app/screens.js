@@ -4,6 +4,7 @@ import { LANGS, getLang, setLang, t } from "./strings";
 import * as store from "./store";
 import * as queue from "./queue";
 import { resizePhoto } from "./photo";
+import { cardActions } from "./supervisor_actions";
 
 const TICK_MS = 10 * 1000;
 const FUTURE_SLACK_MS = 60 * 1000;
@@ -40,7 +41,7 @@ export function h(tag, props, ...children) {
 	return el;
 }
 
-function append(el, children) {
+export function append(el, children) {
 	for (const child of children.flat(Infinity)) {
 		if (child === null || child === undefined || child === false) continue;
 		el.append(child instanceof Node ? child : document.createTextNode(String(child)));
@@ -68,8 +69,12 @@ function clock(ms) {
 	return new Date(ms).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
 }
 
-function cardLabel(card) {
-	const name = card.vehicle || card.job || card.job_card;
+export function cardName(card) {
+	return card.vehicle || card.job || card.job_card;
+}
+
+export function cardLabel(card) {
+	const name = cardName(card);
 	return card.operation ? `${name} · ${card.operation}` : name;
 }
 
@@ -80,13 +85,20 @@ function actionName(method) {
 			stop: t("action_stop"),
 			log_for: t("action_log"),
 			attach_photo: t("action_photo"),
+			// as the server names them, in the list of refused actions
+			log: t("action_log"),
+			photo: t("action_photo"),
+			issue: t("issue"),
+			return: t("return_items"),
+			place: t("change_place_title"),
+			finish: t("finish"),
 		}[method] || method
 	);
 }
 
 // ---------- sheets (bottom dialogs) ----------
 
-function openSheet(title) {
+export function openSheet(title) {
 	const body = h("div", { class: "cwp-sheet-body" });
 	const sheet = h(
 		"div",
@@ -150,25 +162,101 @@ function confirmSheet(title, detail) {
 	});
 }
 
-// Big radio buttons for "what did you do"; calls onPick(value)
-function choiceList(name, options, onPick) {
+// Big radio buttons; calls onPick(value). An option is a text, or {value, label, note} where a
+// note marks the one that cannot be picked.
+export function choiceList(name, options, onPick) {
 	return h(
 		"div",
 		{ class: "cwp-choices", role: "radiogroup" },
-		options.map((option) =>
-			h(
+		options.map((option) => {
+			const { value, label, note } =
+				typeof option === "string" ? { value: option, label: option } : option;
+			return h(
 				"label",
-				{ class: "cwp-choice" },
+				{ class: "cwp-choice" + (note ? " cwp-choice-off" : "") },
 				h("input", {
 					type: "radio",
 					name,
-					value: option,
+					value,
+					disabled: Boolean(note),
 					onchange: (event) => onPick(event.target.value),
 				}),
-				h("span", null, option)
-			)
-		)
+				h("span", null, label),
+				note ? h("span", { class: "cwp-badge" }, note) : null
+			);
+		})
 	);
+}
+
+// The optional camera photo of the Stop and Log work sheets: {parts, blob(), busy()}.
+// onChange runs when a photo starts and ends being made small, onProblem gets a text to show.
+function photoPicker({ onChange, onProblem }) {
+	let photo = null;
+	let busy = false;
+	const preview = h("div", { class: "cwp-photo-preview" });
+	const fileInput = h("input", {
+		type: "file",
+		accept: "image/*",
+		capture: "environment",
+		class: "cwp-hidden",
+	});
+	const showPhoto = () => {
+		preview.replaceChildren();
+		if (!photo) return;
+		const url = URL.createObjectURL(photo);
+		const img = h("img", { src: url, alt: "" });
+		img.addEventListener("load", () => URL.revokeObjectURL(url));
+		preview.append(
+			img,
+			h(
+				"button",
+				{
+					type: "button",
+					class: "cwp-btn cwp-btn-plain",
+					onclick: () => {
+						photo = null;
+						showPhoto();
+					},
+				},
+				t("remove_photo")
+			)
+		);
+	};
+	fileInput.addEventListener("change", async () => {
+		const file = fileInput.files && fileInput.files[0];
+		fileInput.value = "";
+		if (!file) return;
+		busy = true;
+		onChange();
+		onProblem("");
+		try {
+			photo = await resizePhoto(file);
+		} catch (e) {
+			photo = null;
+			onProblem(t("photo_failed"));
+		}
+		busy = false;
+		showPhoto();
+		onChange();
+	});
+	return {
+		parts: [
+			h("h3", { class: "cwp-label" }, t("photo")),
+			h(
+				"button",
+				{
+					type: "button",
+					class: "cwp-btn cwp-btn-plain",
+					onclick: () => fileInput.click(),
+				},
+				t("take_photo")
+			),
+			fileInput,
+			preview,
+		],
+		blob: () => photo,
+		busy: () => busy,
+	};
 }
 
 // ---------- data ----------
@@ -198,7 +286,7 @@ async function loadCached() {
 	}
 }
 
-async function load() {
+export async function load() {
 	const startedAt = Date.now();
 	try {
 		const data = await queue.call(listMethod());
@@ -289,7 +377,7 @@ function banner() {
 				{ class: "cwp-banner cwp-banner-refused", role: "alert" },
 				h("strong", null, t("not_sent")),
 				h("div", null, [actionName(row.method), row.label].filter(Boolean).join(" · ")),
-				row.reason ? h("div", { class: "cwp-reason" }, row.reason) : null,
+				row.reason ? h("div", { class: "cwp-reason" }, queue.plainText(row.reason)) : null,
 				h(
 					"button",
 					{
@@ -349,8 +437,10 @@ async function saveAction(method, args, extra) {
 	const answer = result.direct;
 	if (answer) {
 		// sent at once: show what the server said, as the queue banner would
-		if (answer.refused) infoSheet(`${t("not_sent")} ${answer.reason || ""}`.trim());
-		else if (answer.photoFailed) infoSheet(t("photo_not_sent"));
+		if (answer.refused) infoSheet(`${t("not_sent")} ${queue.plainText(answer.reason)}`.trim());
+		else if (answer.photoFailed) {
+			infoSheet(t(method === "log_for" ? "log_photo_not_sent" : "photo_not_sent"));
+		}
 	}
 	return null;
 }
@@ -381,24 +471,10 @@ function openStopSheet(card) {
 	const attempt = {};
 	const options = card.work_done_options || [];
 	let chosen = null;
-	let photo = null;
-	let photoBusy = false;
 	const { body, close } = openSheet(`${t("stop")} · ${cardLabel(card)}`);
 
 	const error = h("p", { class: "cwp-error", role: "alert" });
 	const save = h("button", { type: "button", class: "cwp-btn cwp-btn-stop" }, t("save_stop"));
-	const preview = h("div", { class: "cwp-photo-preview" });
-	const fileInput = h("input", {
-		type: "file",
-		accept: "image/*",
-		capture: "environment",
-		class: "cwp-hidden",
-	});
-	const photoBtn = h(
-		"button",
-		{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: () => fileInput.click() },
-		t("take_photo")
-	);
 	const remark = h("input", {
 		type: "text",
 		class: "cwp-input",
@@ -407,46 +483,13 @@ function openStopSheet(card) {
 	});
 
 	const refresh = () => {
-		save.disabled = photoBusy || (options.length > 0 && !chosen);
+		save.disabled = photo.busy() || (options.length > 0 && !chosen);
 	};
-	const showPhoto = () => {
-		preview.replaceChildren();
-		if (!photo) return;
-		const url = URL.createObjectURL(photo);
-		const img = h("img", { src: url, alt: "" });
-		img.addEventListener("load", () => URL.revokeObjectURL(url));
-		preview.append(
-			img,
-			h(
-				"button",
-				{
-					type: "button",
-					class: "cwp-btn cwp-btn-plain",
-					onclick: () => {
-						photo = null;
-						showPhoto();
-					},
-				},
-				t("remove_photo")
-			)
-		);
-	};
-	fileInput.addEventListener("change", async () => {
-		const file = fileInput.files && fileInput.files[0];
-		fileInput.value = "";
-		if (!file) return;
-		photoBusy = true;
-		refresh();
-		error.textContent = "";
-		try {
-			photo = await resizePhoto(file);
-		} catch (e) {
-			photo = null;
-			error.textContent = t("photo_failed");
-		}
-		photoBusy = false;
-		showPhoto();
-		refresh();
+	const photo = photoPicker({
+		onChange: refresh,
+		onProblem: (text) => {
+			error.textContent = text;
+		},
 	});
 
 	save.addEventListener("click", async () => {
@@ -465,7 +508,7 @@ function openStopSheet(card) {
 				work_done: chosen || "",
 				remark: remark.value.trim() || null,
 			},
-			{ label: cardLabel(card), photo, attempt }
+			{ label: cardLabel(card), photo: photo.blob(), attempt }
 		);
 		if (problem) {
 			error.textContent = problem;
@@ -486,10 +529,7 @@ function openStopSheet(card) {
 					}),
 			  ]
 			: null,
-		h("h3", { class: "cwp-label" }, t("photo")),
-		photoBtn,
-		fileInput,
-		preview,
+		photo.parts,
 		h("label", { class: "cwp-label" }, t("remark"), remark),
 		error,
 		h(
@@ -633,6 +673,14 @@ function openLogSheet(card) {
 	});
 	const error = h("p", { class: "cwp-error", role: "alert" });
 	const save = h("button", { type: "button", class: "cwp-btn cwp-btn-primary" }, t("save"));
+	const photo = photoPicker({
+		onChange: () => {
+			save.disabled = photo.busy();
+		},
+		onProblem: (text) => {
+			error.textContent = text;
+		},
+	});
 
 	save.addEventListener("click", async () => {
 		const start = timeInputValue(from.value);
@@ -666,9 +714,9 @@ function openLogSheet(card) {
 				work_done: chosen || "",
 				remark: remark.value.trim() || null,
 			},
-			{ label: cardLabel(card), attempt }
+			{ label: cardLabel(card), photo: photo.blob(), attempt }
 		);
-		save.disabled = false;
+		save.disabled = photo.busy();
 		if (problem) {
 			error.textContent = problem;
 			return;
@@ -693,6 +741,7 @@ function openLogSheet(card) {
 					}),
 			  ]
 			: null,
+		photo.parts,
 		h("label", { class: "cwp-label" }, t("remark"), remark),
 		error,
 		h(
@@ -767,7 +816,8 @@ function supervisorCard(card, hasWorkers, waitingCards) {
 				onclick: () => openLogSheet(card),
 			},
 			t("log_work")
-		)
+		),
+		cardActions(card)
 	);
 }
 
@@ -807,7 +857,11 @@ function supervisorScreen() {
 											.join(" · ")
 									),
 									row.reason
-										? h("div", { class: "cwp-reason" }, row.reason)
+										? h(
+												"div",
+												{ class: "cwp-reason" },
+												queue.plainText(row.reason)
+										  )
 										: null
 								)
 							)

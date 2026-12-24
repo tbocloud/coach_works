@@ -9,7 +9,11 @@
 // - {ok: false, refused: true} marks the row "not sent" with the server's reason, until dismissed;
 // - {ok: false, pending: true} (the same id is still running on the server) is tried again later;
 // - HTTP 403, or a stale CSRF token, means the session is gone: the login screen shows, the queue stays;
-// - a photo is sent only after its Stop went through; a refused Stop drops its photo.
+// - a photo is sent only after its Stop or logged work went through; when that is refused, its
+//   photo is dropped.
+//
+// Stock moves and other actions that need the server's answer at once never enter the queue:
+// callOnline() sends them now, or not at all.
 import * as store from "./store";
 
 export const METHODS = {
@@ -20,6 +24,18 @@ export const METHODS = {
 	attach_photo: "coach_works.worker_app.api.attach_photo",
 	supervisor_cards: "coach_works.worker_app.supervisor.supervisor_cards",
 	log_for: "coach_works.worker_app.supervisor.log_for",
+	card_materials: "coach_works.worker_app.supervisor_actions.card_materials",
+	issue: "coach_works.worker_app.supervisor_actions.issue",
+	return_items: "coach_works.worker_app.supervisor_actions.return_items",
+	places: "coach_works.worker_app.supervisor_actions.places",
+	move: "coach_works.worker_app.supervisor_actions.move",
+	finish: "coach_works.worker_app.supervisor_actions.finish",
+	qc_jobs: "coach_works.worker_app.qc.qc_jobs",
+	open_qc: "coach_works.worker_app.qc.open_qc",
+	save_qc: "coach_works.worker_app.qc.save_qc",
+	submit_qc: "coach_works.worker_app.qc.submit_qc",
+	attach_qc_photo: "coach_works.worker_app.qc.attach_qc_photo",
+	logged_user: "frappe.auth.get_logged_user",
 	logout: "logout",
 };
 
@@ -28,6 +44,10 @@ const PENDING_RETRY_MS = 5 * 1000;
 const BACKOFF_MS = [5 * 1000, 15 * 1000, 60 * 1000, 2 * 60 * 1000];
 export const MAX_SERVER_TRIES = 10;
 const TOO_MANY_REQUESTS = 429;
+const FORBIDDEN = 403;
+// callOnline: the waits between its tries, and how long one try may take
+const ONLINE_WAITS_MS = [1000, 3000, 6000];
+const ONLINE_TIMEOUT_MS = 60 * 1000;
 
 const config = {
 	csrfToken: null,
@@ -92,27 +112,35 @@ function serverMessage(body) {
 			if (last) {
 				const parsed = typeof last === "string" ? JSON.parse(last) : last;
 				const text = typeof parsed === "string" ? parsed : parsed.message;
-				if (text) return stripTags(String(text));
+				if (text) return plainText(String(text));
 			}
 		}
 	} catch (e) {
 		// fall through to the other fields
 	}
-	if (typeof body.message === "string") return stripTags(body.message);
+	if (typeof body.message === "string") return plainText(body.message);
 	if (typeof body.exception === "string")
-		return stripTags(body.exception.split(":").slice(1).join(":"));
+		return plainText(body.exception.split(":").slice(1).join(":"));
 	return null;
 }
 
-function stripTags(text) {
-	// the text is only ever shown with textContent; this just drops markup Frappe may add
-	return text.replace(/<[^>]*>/g, "").trim();
+const ENTITIES = { lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'", nbsp: " ", amp: "&" };
+
+// A server message without the markup Frappe adds; its line breaks stay as new lines.
+// The text is only ever shown with textContent.
+export function plainText(text) {
+	return String(text || "")
+		.replace(/<br\s*\/?>|<\/(?:p|div|li)>/gi, "\n")
+		.replace(/<\/?[a-z][^>]*>/gi, "")
+		.replace(/&(lt|gt|quot|#39|#x27|nbsp|amp);/g, (whole, name) => ENTITIES[name])
+		.trim();
 }
 
 export class CallError extends Error {
 	constructor(kind, message, status) {
 		super(message || kind);
-		this.kind = kind; // "network" | "server" | "auth" | "refused"
+		// "network" | "server" | "auth" | "refused", and from callOnline "offline" | "unknown"
+		this.kind = kind;
 		this.status = status;
 	}
 }
@@ -152,6 +180,7 @@ async function post(method, body, headers, options = {}) {
 				...headers,
 			},
 			body,
+			signal: options.signal,
 		});
 	} catch (e) {
 		setOnline(false);
@@ -172,7 +201,7 @@ async function post(method, body, headers, options = {}) {
 		throw new CallError("server", message || serverErrorText(), response.status);
 	}
 	const sessionGone =
-		response.status === 403 ||
+		response.status === FORBIDDEN ||
 		excType === "CSRFTokenError" ||
 		excType === "SessionExpired" ||
 		(response.status === 401 && !options.isLogin);
@@ -195,6 +224,110 @@ export function call(method, args, options) {
 // The login answer's message is shown to the person as it is, even for a 401
 export function login(phone, pin) {
 	return call("login", { phone, pin }, { isLogin: true });
+}
+
+// ---------- online only: stock moves, place, finish, QC ----------
+
+// Only a logged-in user may ask who they are, so this tells a lost session from a 403 that
+// refuses the record ("This job is not yours.")
+async function sessionIsGone(error) {
+	if (error.status !== FORBIDDEN) return true;
+	try {
+		await call("logged_user");
+		return false;
+	} catch (e) {
+		return e.kind === "auth";
+	}
+}
+
+async function postOnline(method, args) {
+	const abort = new AbortController();
+	const timer = setTimeout(() => abort.abort(), ONLINE_TIMEOUT_MS);
+	try {
+		return await call(method, args, { signal: abort.signal });
+	} catch (error) {
+		if (error.kind !== "auth") throw error;
+		if (!(await sessionIsGone(error))) {
+			throw new CallError("refused", error.message, error.status);
+		}
+		config.onAuthLost();
+		throw new CallError("auth", config.text("login_again"), error.status);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+function needsNetwork(kind) {
+	return new CallError(kind, config.text("needs_network"));
+}
+
+function refuseOffline() {
+	// the phone's own word, not `online`: that stays false after one failed call
+	if (navigator.onLine === false) throw needsNetwork("offline");
+}
+
+// Read something fresh from the server. Resolves with the answer, or throws a CallError whose
+// message can be shown as it is.
+export async function readOnline(method, args) {
+	refuseOffline();
+	try {
+		return await postOnline(method, args);
+	} catch (error) {
+		throw error.kind === "network" ? needsNetwork("network") : error;
+	}
+}
+
+// The ids of taps with no answer yet: "method|card" -> (what was sent -> client_id)
+const unanswered = new Map();
+
+// Send a stock move or state change now; it is never queued.
+//
+// Resolves with the server's {ok: true, ...}. Anything else throws a CallError whose message can
+// be shown as it is; its kind is:
+// - "offline": no network, nothing was sent;
+// - "refused" or "server": the server answered that it was not done (its own text);
+// - "auth": the session is gone, the login screen is shown;
+// - "unknown": no answer came after several tries, so it may or may not be done.
+//
+// Every try of one tap carries the same client_id, so the server does it once. The id is kept
+// until an answer comes: after "unknown", the next tap that sends the same thing reuses it.
+// `basis` is what the person was looking at (the quantities, the current place). When that has
+// changed since, the earlier tap did go through and the same args mean a new action.
+export async function callOnline(method, args, { basis = null } = {}) {
+	refuseOffline();
+	const scope = `${method}|${args.job_card || args.inspection || ""}`;
+	const payload = JSON.stringify([args, basis]);
+	const ids = unanswered.get(scope) || new Map();
+	unanswered.set(scope, ids);
+	// an earlier send may have reached the server and still be running there
+	let mayBeRunning = ids.has(payload);
+	const clientId = ids.get(payload) || newId();
+	ids.set(payload, clientId);
+
+	for (let tries = 0; ; tries++) {
+		try {
+			const answer = await postOnline(method, { ...args, client_id: clientId });
+			if (answer && answer.ok) {
+				unanswered.delete(scope);
+				return answer;
+			}
+			if (answer && answer.refused) {
+				throw new CallError("refused", plainText(answer.reason) || serverErrorText());
+			}
+			// still running on the server, or the answer was cut off on its way
+		} catch (error) {
+			// a plain 500 was rolled back by the server; but a resend may get one only because it
+			// waited too long for the first send, and a gateway's 502-504 says nothing about it
+			const answered = error.kind === "refused" || (error.status === 500 && !mayBeRunning);
+			if (answered) unanswered.delete(scope);
+			if (answered || error.kind === "auth") throw error;
+		}
+		mayBeRunning = true;
+		if (tries >= ONLINE_WAITS_MS.length) {
+			throw new CallError("unknown", config.text("result_unknown"));
+		}
+		await new Promise((resolve) => setTimeout(resolve, ONLINE_WAITS_MS[tries]));
+	}
 }
 
 function upload(stopClientId, blob) {
@@ -271,7 +404,7 @@ async function sendNow(rows) {
 }
 
 // Put an action in the queue and start sending. `extra.label` names the card for the banner;
-// `extra.photo` is a Blob sent after the Stop.
+// `extra.photo` is a Blob sent after the Stop or the logged work.
 // Resolves with {queued: row}, or {direct: answer} when the phone could not keep it but sent it
 // at once. Throws a SaveError when it could neither keep nor send it: nothing was done.
 export async function enqueue(method, args, extra = {}) {
@@ -304,7 +437,7 @@ export async function dismiss(seq) {
 	const rows = await store.queueAll();
 	const row = rows.find((r) => r.seq === seq);
 	if (!row) return;
-	// a dismissed Stop takes its photo with it
+	// a dismissed Stop or log takes its photo with it
 	const photos = rows.filter(
 		(r) => r.method === "attach_photo" && r.args.stop_client_id === row.args.client_id
 	);
@@ -347,7 +480,7 @@ export async function flush() {
 					(r) => r.args.client_id === row.args.stop_client_id && r.seq < row.seq
 				);
 				if (stopRow && stopRow.status !== "done") {
-					// its Stop was refused (a waiting Stop would have ended this loop)
+					// its Stop or log was refused (a waiting one would have ended this loop)
 					await store.queueDelete([row.seq]);
 					continue;
 				}

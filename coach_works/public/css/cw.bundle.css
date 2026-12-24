@@ -123,6 +123,7 @@ body.cwp-locked {
 }
 
 .cwp-reason {
+	white-space: pre-line;
 	font-weight: 400;
 	color: var(--cwp-ink);
 }
@@ -428,6 +429,8 @@ body.cwp-locked {
 	margin: 10px 0 0;
 	color: var(--cwp-bad);
 	font-weight: 700;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
 .cwp-error:empty {
@@ -474,6 +477,104 @@ body.cwp-locked {
 	margin-top: 10px;
 	border-radius: 10px;
 	border: 2px solid var(--cwp-line);
+}
+
+.cwp-choice-off {
+	background: #e4e4e0;
+	cursor: default;
+}
+
+.cwp-choice .cwp-badge {
+	margin-left: auto;
+	flex: none;
+}
+
+/* the supervisor's buttons on a card: Materials, Place, Finish */
+.cwp-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.cwp-card-actions .cwp-btn {
+	flex: 1 1 auto;
+	width: auto;
+	margin-top: 0;
+	padding: 8px;
+	font-size: 17px;
+}
+
+/* a sheet's parts, all disabled together while a call runs */
+.cwp-fields {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.cwp-done {
+	margin: 10px 0;
+	padding: 10px 12px;
+	border: 2px solid var(--cwp-start);
+	border-radius: 10px;
+	background: #dff3e6;
+	font-size: 20px;
+	font-weight: 700;
+}
+
+.cwp-wait {
+	/* in sight on a long sheet too */
+	position: sticky;
+	bottom: 0;
+	margin: 10px 0 0;
+	padding: 8px 0;
+	background: var(--cwp-bg);
+	font-weight: 700;
+}
+
+.cwp-wait:empty {
+	display: none;
+}
+
+.cwp-material {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 0;
+	border-bottom: 1px solid var(--cwp-line);
+}
+
+.cwp-material-tick {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: var(--cwp-tap);
+	font-weight: 600;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.cwp-material-tick input {
+	flex: none;
+	width: 28px;
+	height: 28px;
+	margin: 0;
+	accent-color: var(--cwp-brand);
+}
+
+.cwp-material-qty {
+	display: block;
+	color: var(--cwp-muted);
+	font-weight: 400;
+}
+
+.cwp-material .cwp-input {
+	flex: none;
+	width: 110px;
+	margin-top: 0;
 }
 
 /* sheets */
