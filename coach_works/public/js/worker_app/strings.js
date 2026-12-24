@@ -121,6 +121,10 @@ export const STRINGS = {
 		qc_unanswered: "Submit ആയോ എന്ന് അറിയില്ല. നെറ്റ് നോക്കി വീണ്ടും അയക്കുക.",
 		qc_send_again: "വീണ്ടും അയക്കുക",
 		qc_offline_copy: "സെർവർ കിട്ടുന്നില്ല. മാർക്ക് ചെയ്യാം, നെറ്റ് വന്നാൽ സേവ് അമർത്തുക.",
+		qc_replaced:
+			"പഴയ QC ഓഫീസിൽ അടച്ചു. അതിലെ അയക്കാത്ത മാർക്ക് ഇനി അയക്കാൻ പറ്റില്ല. ഇത് പുതിയ QC ആണ്.",
+		qc_marks_lost:
+			"ഓഫീസിൽ ഈ ലിസ്റ്റ് മാറ്റി. നിങ്ങളുടെ കുറച്ച് മാർക്ക് പോയി. ബാക്കിയുള്ളവ വീണ്ടും മാർക്ക് ചെയ്യുക.",
 		qc_not_kept: "ഈ ഫോണിൽ സൂക്ഷിക്കാൻ പറ്റുന്നില്ല. അടയ്ക്കുന്നതിന് മുമ്പ് സേവ് അമർത്തുക.",
 		qc_closed: "ഈ QC ഇപ്പോൾ തുറന്നിട്ടില്ല. ഫോണിലുള്ള മാർക്ക് ഇനി അയക്കാൻ പറ്റില്ല.",
 	},
@@ -246,6 +250,10 @@ export const STRINGS = {
 		qc_send_again: "Send again",
 		qc_offline_copy:
 			"Cannot reach the server. You can mark now; tap Save when the network is back.",
+		qc_replaced:
+			"The old checklist was closed at the office. Its unsent marks cannot be sent. This is a new one.",
+		qc_marks_lost:
+			"The office changed this checklist. Some of your marks are gone. Mark the blank points again.",
 		qc_not_kept: "This phone cannot keep the marks. Tap Save before you close.",
 		qc_closed: "This checklist is no longer open. The marks on this phone cannot be sent.",
 	},

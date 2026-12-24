@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 
 from coach_works.services import production
-from coach_works.worker_app.queue import canonical_id, once
+from coach_works.worker_app.queue import canonical_id, lock_row, once
 from coach_works.worker_app.supervisor import _supervisor, scope_filters
 
 MATERIAL_KEYS = ("item_code", "item_name", "qty", "uom")
@@ -30,7 +30,10 @@ def scoped_card(job_card: str):
 def replayable_once(client_id: str, action: str, job_card: str | None, before, fn) -> dict:
 	"""`once`, with `before` (the scope check, and writes that must survive a refusal) run only on a
 	first tap. A resend of this user's own tap gets the stored result without them: the first run may
-	have taken the record out of scope or out of draft (finish and QC submit do)."""
+	have taken the record out of scope or out of draft (finish and QC submit do).
+
+	The caller calls `lock_row` on the record before anything else. A resend that comes while the first
+	send still runs then waits for it here, and finds its stored result."""
 	user, _employee = _supervisor()
 	if not frappe.db.exists("Worker App Action", {"client_id": canonical_id(client_id), "user": user}):
 		before()
@@ -39,6 +42,7 @@ def replayable_once(client_id: str, action: str, job_card: str | None, before, f
 
 def _scoped_once(client_id: str, action: str, job_card: str, fn) -> dict:
 	"""`replayable_once` for a card within scope."""
+	lock_row("Job Card", job_card)
 	return replayable_once(client_id, action, job_card, lambda: scoped_card(job_card), fn)
 
 

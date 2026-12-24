@@ -15,6 +15,20 @@ def new_id() -> str:
 	return str(uuid.uuid4())
 
 
+def queries_of(call) -> list[str]:
+	"""The SQL a call runs, in order."""
+	run = frappe.db.sql
+	queries = []
+
+	def record(query, *args, **kwargs):
+		queries.append(str(query))
+		return run(query, *args, **kwargs)
+
+	with patch.object(frappe.db, "sql", side_effect=record):
+		call()
+	return queries
+
+
 def iso_z(moment: datetime) -> str:
 	"""What a phone's toISOString gives for a UTC moment."""
 	return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")

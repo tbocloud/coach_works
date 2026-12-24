@@ -91,6 +91,15 @@ def canonical_id(client_id: str) -> str:
 		frappe.throw(_("The action id is not valid."))
 
 
+def lock_row(doctype: str, name: str) -> None:
+	"""Hold this row until the transaction ends, so requests that change it take turns.
+
+	Call it before any other read. Under REPEATABLE READ the first plain read fixes what the request
+	sees; a read before this wait would hide what the request ahead of us has just committed.
+	"""
+	frappe.db.get_value(doctype, name, "name", for_update=True)
+
+
 def _stored_result(client_id: str) -> dict:
 	"""The result of an earlier call with this id; refused for another user's id."""
 	# for_update reads the latest committed row, not this transaction's older snapshot

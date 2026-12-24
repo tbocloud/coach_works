@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
@@ -16,6 +18,7 @@ from coach_works.tests.factory import (
 from coach_works.worker_app import api, supervisor
 from coach_works.worker_app import supervisor_actions as actions
 from coach_works.worker_app.test_api import all_keys, job_cards, new_id
+from coach_works.worker_app.test_queue import queries_of
 
 ELECTRICAL = "_Test Coach Electrical Material"
 FABRICATION = "_Test Coach Fabrication Material"
@@ -155,6 +158,29 @@ class TestSupervisorActions(ERPNextTestSuite):
 		# a new tap on the finished card is out of scope
 		with self.assertRaises(frappe.PermissionError):
 			actions.finish(self.card_a, new_id())
+
+	def test_actions_lock_the_card_before_any_other_read(self):
+		actions.places(self.card_b)
+		first = queries_of(lambda: actions.issue(self.card_b, [], new_id()))[0]
+		self.assertIn("tabJob Card", first)
+		self.assertIn("FOR UPDATE", first.upper())
+
+	def test_resend_that_waited_for_the_first_finish_gets_its_result(self):
+		frappe.set_user("Administrator")
+		log_time(self.card_a, 8)
+		frappe.set_user(self.boss_user)
+		client_id = new_id()
+		first = {}
+
+		def wait(doctype, name):
+			# the first send, still running when the resend came, ends now
+			with patch.object(actions, "lock_row"):
+				first.update(actions.finish(self.card_a, client_id))
+
+		with patch.object(actions, "lock_row", side_effect=wait):
+			again = actions.finish(self.card_a, client_id)
+		self.assertTrue(first["ok"], first)
+		self.assertEqual(again, first)
 
 	def test_actions_refuse_other_supervisors_card(self):
 		card = self.other_card

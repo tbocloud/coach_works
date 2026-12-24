@@ -34,50 +34,50 @@ export async function startQc() {
 	list = await store.cacheGet(LIST_KEY).catch(() => null);
 }
 
-export async function loadQc() {
+// Resolves with true when a fresh list came
+export async function loadQc({ keepProblem = false } = {}) {
 	const at = Date.now();
 	const turn = ++loadCount;
 	try {
 		const answer = await queue.readOnline("qc_jobs", {});
-		if (turn !== loadCount) return;
+		if (turn !== loadCount) return false;
 		list = { jobs: answer.jobs || [], at };
 		listProblem = null;
-		openProblem = null;
+		if (!keepProblem) openProblem = null;
 		keepList();
 		dropClosed();
 	} catch (error) {
-		if (turn !== loadCount) return;
+		if (turn !== loadCount) return false;
 		listProblem = error;
 	}
 	render();
+	return !listProblem;
 }
 
 function keepList() {
 	store.cacheSet(LIST_KEY, list).catch(() => null);
 }
 
-// Is this kept checklist the open one of the list's job? One opened after the list was asked for
-// is, even if the list does not know it yet.
-function belongs(checklist, job) {
-	return (
-		job.inspection === checklist.inspection ||
-		(job.job === checklist.job && checklist.at > list.at)
-	);
-}
-
+// The kept checklist of a job in the list: the one the list names, or else the newest one opened
+// after the list was asked for, which the list does not know yet.
 function keptOf(job) {
-	return qc.keptChecklists().find((checklist) => belongs(checklist, job)) || null;
+	const kept = qc.keptChecklists().filter((checklist) => !checklist.closed);
+	const newer = kept
+		.filter((checklist) => checklist.job === job.job && checklist.at > list.at)
+		.sort((a, b) => b.at - a.at);
+	return kept.find(({ inspection }) => inspection === job.inspection) || newer[0] || null;
 }
 
 // Kept checklists that are not in the list
 function unlisted() {
-	const jobs = (list && list.jobs) || [];
-	return qc.keptChecklists().filter((checklist) => !jobs.some((job) => belongs(checklist, job)));
+	const listed = ((list && list.jobs) || []).map(keptOf);
+	return qc.keptChecklists().filter((checklist) => !listed.includes(checklist));
 }
 
 // Submitted or removed elsewhere: its marks can never be sent
 function isClosed(checklist) {
-	return Boolean(list) && checklist.at <= list.at && !checklist.submit;
+	if (checklist.submit) return false;
+	return Boolean(checklist.closed || (list && checklist.at <= list.at));
 }
 
 function dropClosed() {
@@ -172,7 +172,7 @@ export function qcPanel() {
 		listProblem
 			? h(
 					"button",
-					{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: loadQc },
+					{ type: "button", class: "cwp-btn cwp-btn-plain", onclick: () => loadQc() },
 					t("refresh")
 			  )
 			: null,
@@ -211,25 +211,46 @@ async function openJob(job, checklist) {
 	openProblem = null;
 	render();
 	let opened = null;
-	let fresh = false;
+	let notes = [];
+	let stored = true;
+	let refused = false;
 	try {
 		const asked = queue.readOnline("open_qc", { job: job.job });
 		// with a copy on the phone, a slow network does not hold the supervisor up
 		const answer = await (checklist ? Promise.race([asked, after(REOPEN_WAIT_MS)]) : asked);
 		if (answer) {
-			opened = await qc.receive(answer);
-			fresh = true;
+			const received = await qc.receive(answer);
+			opened = received.checklist;
+			stored = received.stored;
+			notes = notesOf(received);
 			noteInList(opened);
-		} else {
+		} else if (qc.isKept(checklist)) {
 			opened = checklist;
+			notes = [t("qc_offline_copy")];
+		} else {
+			// a fresh list came meanwhile, without it
+			openProblem = t("needs_network");
 		}
 	} catch (error) {
-		if (checklist && (unreachable(error) || error.kind === "server")) opened = checklist;
-		else if (error.kind !== "auth") openProblem = error.message;
+		const down = unreachable(error) || error.kind === "server";
+		if (down && checklist && qc.isKept(checklist)) {
+			opened = checklist;
+			notes = [t("qc_offline_copy")];
+		} else if (error.kind !== "auth") {
+			openProblem = error.message;
+		}
+		refused = error.kind === "refused";
 	}
 	opening = null;
 	render();
-	if (opened) openChecklist(opened, fresh);
+	if (opened) openChecklist(opened, { notes, problem: stored ? "" : t("qc_not_kept") });
+	// the job may have left Quality Check
+	if (refused) loadQc({ keepProblem: true });
+}
+
+// What the person must know about a checklist that has just come from the server
+function notesOf({ lost, replaced }) {
+	return [replaced ? t("qc_replaced") : null, lost ? t("qc_marks_lost") : null].filter(Boolean);
 }
 
 // ---------- the checklist ----------
@@ -238,7 +259,7 @@ function button(kind, text, onclick) {
 	return h("button", { type: "button", class: `cwp-btn cwp-btn-${kind}`, onclick }, text);
 }
 
-function openChecklist(checklist, fresh = true) {
+function openChecklist(checklist, { notes = [], problem: firstProblem = "" } = {}) {
 	current = checklist;
 	const { body, close: closeSheet } = openSheet(checklist.vehicle || checklist.job);
 	const scroller = body.parentElement;
@@ -267,11 +288,51 @@ function openChecklist(checklist, fresh = true) {
 		scroller.scrollTop = left;
 	};
 
-	const view = markingView(checklist, {
-		fresh,
-		close,
-		toSubmit: () => showStep(...submitStep()),
-	});
+	let view;
+	// how many photos are being made small right now
+	const photos = { busy: 0 };
+	const statuses = () =>
+		JSON.stringify(qc.points(checklist).map((point) => qc.statusOf(checklist, point)));
+	// also draws again when the server's copy has changed under the screen
+	const drawMarking = (texts, problem) => {
+		const top = scroller.scrollTop;
+		view = markingView(checklist, {
+			notes: texts,
+			close,
+			toSubmit: () => showStep(...submitStep()),
+			reread,
+			photos,
+			shown: () => view,
+		});
+		marking.replaceChildren();
+		append(marking, [view.parts]);
+		view.say(problem);
+		if (!marking.hidden) scroller.scrollTop = top;
+	};
+
+	// The server refused a Save or Submit: the checklist may have been changed on the desk. Get it
+	// again, with the kept marks on top, and show it with the reason. open_qc makes a new draft when
+	// there is none, so the list is asked first whether this one is still open.
+	const reread = async (reason) => {
+		const { job, inspection } = checklist;
+		if (!(await loadQc({ keepProblem: true }))) return false;
+		if (!list.jobs.some((row) => row.job === job && row.inspection === inspection))
+			return false;
+		let received;
+		try {
+			const answer = await queue.readOnline("open_qc", { job });
+			if (current !== checklist) return false;
+			received = await qc.receive(answer);
+		} catch (error) {
+			return false;
+		}
+		noteInList(received.checklist);
+		// closed on the desk since the list came: the sheet stays, with the reason
+		if (received.checklist !== checklist) return false;
+		const lines = [reason, received.stored ? null : t("qc_not_kept")];
+		drawMarking(notesOf(received), lines.filter(Boolean).join("\n"));
+		return true;
+	};
 
 	// Send the submit from the step on the screen; `problem` and `wait` are that step's texts
 	const send = async (result, problem, wait) => {
@@ -299,9 +360,15 @@ function openChecklist(checklist, fresh = true) {
 				// the step itself says that nobody knows
 				const known = error.message !== t("result_unknown");
 				showStep(...unansweredStep(known ? error.message : ""));
-			} else problem.textContent = error.message;
-			// it may be closed by now
-			if (error.kind === "refused") loadQc();
+			} else {
+				problem.textContent = error.message;
+			}
+			if (error.kind === "refused") {
+				const before = statuses();
+				await reread(error.message);
+				// the choice of results was made for other marks
+				if (statuses() !== before) showMarking();
+			}
 		} finally {
 			step.disabled = false;
 			wait.textContent = "";
@@ -367,17 +434,16 @@ function openChecklist(checklist, fresh = true) {
 		];
 	};
 
-	append(marking, [view.parts]);
+	drawMarking(notes, firstProblem);
 	if (checklist.submit) showStep(...unansweredStep());
 }
 
-// The points with their buttons, and the bar with the count, Save and Submit
-function markingView(checklist, { fresh, close, toSubmit }) {
+// The points with their buttons, and the bar with the count, Save and Submit. `shown` gives the view
+// on the screen: a photo can be ready after this one was drawn again.
+function markingView(checklist, { notes, close, toSubmit, reread, photos, shown }) {
 	const redraws = [];
 	const pointEls = new Map();
 	let sending = false;
-	// photos being made small right now
-	let photosBusy = 0;
 
 	const problem = h("p", { class: "cwp-error", role: "alert" });
 	const progress = h("strong", { class: "cwp-qc-count" });
@@ -394,15 +460,16 @@ function markingView(checklist, { fresh, close, toSubmit }) {
 		if (sending) state.textContent = t("please_wait");
 		else if (unsent) state.textContent = t("qc_unsent");
 		else state.textContent = marked ? t("qc_saved") : "";
-		save.disabled = sending || photosBusy > 0 || !unsent;
-		submit.disabled = sending || photosBusy > 0;
-		closeButton.disabled = sending;
+		save.disabled = sending || photos.busy > 0 || !unsent;
+		submit.disabled = sending || photos.busy > 0;
+		// a photo still being made small would be lost with the sheet
+		closeButton.disabled = sending || photos.busy > 0;
 	};
 	// `kept` resolves with false when the phone could not keep the change
 	const change = async (kept) => {
-		say("");
-		refresh();
-		if (!(await kept)) say(t("qc_not_kept"));
+		shown().say("");
+		shown().refresh();
+		if (!(await kept)) shown().say(t("qc_not_kept"));
 	};
 
 	const save = button("plain", t("save"), async () => {
@@ -410,7 +477,7 @@ function markingView(checklist, { fresh, close, toSubmit }) {
 		say("");
 		refresh();
 		try {
-			await qc.save(checklist);
+			if (!(await qc.save(checklist))) say(t("qc_not_kept"));
 			noteInList(checklist);
 		} catch (error) {
 			if (error.kind === "auth") {
@@ -418,8 +485,7 @@ function markingView(checklist, { fresh, close, toSubmit }) {
 				return;
 			}
 			say(error.message);
-			// it may be closed by now
-			if (error.kind === "refused") loadQc();
+			if (error.kind === "refused") await reread(error.message);
 		} finally {
 			sending = false;
 			refresh();
@@ -480,10 +546,10 @@ function markingView(checklist, { fresh, close, toSubmit }) {
 				photo: checklist.photos[point.reading] || null,
 				onPhoto: (blob) => change(qc.setPhoto(checklist, point, blob)),
 				onChange: () => {
-					photosBusy += picker.busy() ? 1 : -1;
-					refresh();
+					photos.busy += picker.busy() ? 1 : -1;
+					shown().refresh();
 				},
-				onProblem: say,
+				onProblem: (text) => shown().say(text),
 			});
 			if (photo === point.photo) {
 				const image = h("img", { src: photo, alt: "" });
@@ -527,7 +593,7 @@ function markingView(checklist, { fresh, close, toSubmit }) {
 	};
 
 	const parts = [
-		fresh ? null : h("p", { class: "cwp-note" }, t("qc_offline_copy")),
+		notes.map((text) => h("p", { class: "cwp-note" }, text)),
 		checklist.sections.map(sectionView),
 		h(
 			"div",

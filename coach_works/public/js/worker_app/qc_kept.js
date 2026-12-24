@@ -7,9 +7,11 @@
 //    marks: {reading: {status, at}},        tapped here and not saved on the server yet
 //    photos: {reading: Blob},               not sent yet
 //    submit: {marks, result, id} | null,    a submit that has no answer yet
-//    at}                                    when the server last sent it
+//    at,                                    when the server last sent it
+//    closed}                                true once the server gave another checklist for its job
 import * as store from "./store";
 import * as queue from "./queue";
+import { t } from "./strings";
 
 export const OK = "OK";
 export const NOT_OK = "NOT OK";
@@ -53,6 +55,10 @@ async function keep(checklist, photos = {}) {
 	}
 }
 
+export function isKept(checklist) {
+	return kept.get(checklist.inspection) === checklist;
+}
+
 export async function drop(checklist) {
 	kept.delete(checklist.inspection);
 	await store.qcDelete(checklist.inspection).catch(() => null);
@@ -90,12 +96,18 @@ export function firstBlank(checklist) {
 // ---------- changing ----------
 
 // Take in the server's answer of open_qc. What is not sent yet wins for its own points; a mark or
-// photo that no longer has a place on the checklist goes.
+// photo that no longer has a place on the checklist goes. Resolves with
+//   {checklist,
+//    lost: a mark or photo went because its point is gone,
+//    replaced: an older checklist of this job had unsent marks or photos, and can never be sent,
+//    stored: false when the phone could not keep it}
+// A checklist that is kept already stays the same object: a screen may be showing it.
 export async function receive(answer) {
 	const old = kept.get(answer.inspection);
 	// it may be submitted by now: only the answer to that submit counts
-	if (old && old.submit) return old;
-	const checklist = {
+	if (old && old.submit) return { checklist: old, lost: false, replaced: false, stored: true };
+	const { marks = {}, photos = {} } = old || {};
+	const checklist = Object.assign(old || {}, {
 		inspection: answer.inspection,
 		job: answer.job,
 		vehicle: answer.vehicle,
@@ -104,31 +116,53 @@ export async function receive(answer) {
 		photos: {},
 		submit: null,
 		at: Date.now(),
-	};
+		closed: false,
+	});
 	const dropped = {};
-	if (old) {
-		const byReading = new Map(points(checklist).map((point) => [point.reading, point]));
-		for (const [reading, mark] of Object.entries(old.marks)) {
-			if (byReading.has(reading)) checklist.marks[reading] = mark;
-		}
-		for (const [reading, photo] of Object.entries(old.photos)) {
-			const point = byReading.get(reading);
-			if (point && statusOf(checklist, point) === NOT_OK) checklist.photos[reading] = photo;
-			else dropped[reading] = null;
-		}
+	const byReading = new Map(points(checklist).map((point) => [point.reading, point]));
+	for (const [reading, mark] of Object.entries(marks)) {
+		if (byReading.has(reading)) checklist.marks[reading] = mark;
 	}
+	for (const [reading, photo] of Object.entries(photos)) {
+		const point = byReading.get(reading);
+		if (point && statusOf(checklist, point) === NOT_OK) checklist.photos[reading] = photo;
+		else dropped[reading] = null;
+	}
+	const lost = [...Object.keys(marks), ...Object.keys(photos)].some(
+		(reading) => !byReading.has(reading)
+	);
 	kept.set(checklist.inspection, checklist);
-	await keep(checklist, dropped);
-	return checklist;
+	const replaced = closeOthers(checklist);
+	const stored = await keep(checklist, dropped);
+	return { checklist, lost, replaced, stored };
 }
 
-// While a submit has no answer the checklist may be submitted already: nothing changes then
+// A job has one open checklist: the older ones kept for it are closed. One with nothing unsent
+// goes; one whose submit has no answer stays as it is. True when one had unsent marks or photos.
+function closeOthers(checklist) {
+	let unsent = false;
+	for (const other of keptChecklists()) {
+		if (other === checklist || other.job !== checklist.job || other.submit) continue;
+		if (hasUnsent(other)) {
+			unsent = unsent || !other.closed;
+			other.closed = true;
+			keep(other);
+		} else {
+			drop(other);
+		}
+	}
+	return unsent;
+}
+
+// While a submit has no answer the checklist may be submitted already: nothing changes then.
+// The changes below resolve with true only when they are kept on the phone (or change nothing).
 function isOpen(checklist) {
-	return !checklist.submit && kept.get(checklist.inspection) === checklist;
+	return !checklist.submit && !checklist.closed && isKept(checklist);
 }
 
 export async function setMark(checklist, point, status) {
-	if (!isOpen(checklist) || statusOf(checklist, point) === status) return true;
+	if (!isOpen(checklist)) return false;
+	if (statusOf(checklist, point) === status) return true;
 	checklist.marks[point.reading] = { status, at: Date.now() };
 	if (status === NOT_OK) return keep(checklist);
 	delete checklist.photos[point.reading];
@@ -138,7 +172,8 @@ export async function setMark(checklist, point, status) {
 // "All OK" fills only the blank points: a NOT OK and its photo stay
 export async function fillBlanks(checklist, section) {
 	const blanks = section.points.filter((point) => !statusOf(checklist, point));
-	if (!isOpen(checklist) || !blanks.length) return true;
+	if (!isOpen(checklist)) return false;
+	if (!blanks.length) return true;
 	const at = Date.now();
 	for (const point of blanks) checklist.marks[point.reading] = { status: OK, at };
 	return keep(checklist);
@@ -146,8 +181,9 @@ export async function fillBlanks(checklist, section) {
 
 // `photo` is a Blob, or null to take the kept one away
 export async function setPhoto(checklist, point, photo) {
-	// the point may have been flipped to OK while its photo was made small
-	if (!isOpen(checklist) || statusOf(checklist, point) !== NOT_OK) return true;
+	if (!isOpen(checklist)) return false;
+	// the point was flipped to OK while its photo was made small
+	if (statusOf(checklist, point) !== NOT_OK) return true;
 	if (photo) checklist.photos[point.reading] = photo;
 	else delete checklist.photos[point.reading];
 	return keep(checklist, { [point.reading]: photo });
@@ -162,10 +198,15 @@ function asList(marks) {
 // Send the kept marks, then each kept photo (the server takes one only for a point it has as
 // NOT OK). What went through is dropped at once, so another try sends only what is left. What was
 // changed while a call ran stays for the next Save. Throws the CallError of the first failure.
+// Resolves with false when it is all sent, but the phone could not note that.
+//
+// Photos alone go after a save_qc too: it clears a result picked on the desk, which would make the
+// server refuse them.
 export async function save(checklist) {
 	const sent = { ...checklist.marks };
 	const byReading = new Map(points(checklist).map((point) => [point.reading, point]));
-	if (Object.keys(sent).length) {
+	let stored = true;
+	if (hasUnsent(checklist)) {
 		await queue.callOnline(
 			"save_qc",
 			{ inspection: checklist.inspection, marks: asList(sent) },
@@ -178,7 +219,7 @@ export async function save(checklist) {
 			if (mark.status === OK) point.photo = null;
 			if (checklist.marks[reading] === mark) delete checklist.marks[reading];
 		}
-		await keep(checklist);
+		stored = await keep(checklist);
 	}
 	for (const [reading, photo] of Object.entries(checklist.photos)) {
 		const point = byReading.get(reading);
@@ -197,13 +238,14 @@ export async function save(checklist) {
 			throw error;
 		}
 		point.photo = answer.photo;
+		const done = {};
 		if (current()) {
 			delete checklist.photos[reading];
-			await keep(checklist, { [reading]: null });
-		} else {
-			await keep(checklist);
+			done[reading] = null;
 		}
+		stored = (await keep(checklist, done)) && stored;
 	}
+	return stored;
 }
 
 // Save, then submit with the result. Resolves with the server's answer, and nothing of the
@@ -211,14 +253,18 @@ export async function save(checklist) {
 //
 // The submit is noted on the phone before it is sent. While it has no answer (also after the app
 // was closed), calling this again sends the very same submit, with its id, and nothing else: the
-// server may have submitted already, and would refuse a Save or a photo.
+// server may have submitted already, and would refuse a Save or a photo. So a submit that the
+// phone cannot note is not sent.
 export async function submit(checklist, result) {
 	const resend = Boolean(checklist.submit);
 	if (!resend) {
 		const marks = asList(checklist.marks);
 		await save(checklist);
 		checklist.submit = { marks, result, id: queue.newId() };
-		await keep(checklist);
+		if (!(await keep(checklist))) {
+			checklist.submit = null;
+			throw new queue.CallError("not kept", t("save_failed"));
+		}
 	}
 	const { marks, result: picked, id } = checklist.submit;
 	let answer;

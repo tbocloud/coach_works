@@ -10,6 +10,7 @@ from frappe import _
 
 from coach_works.services.quality import NOT_OK, QC_STAGE, RESULT_STATUS, start_qc
 from coach_works.worker_app.api import _photo_upload, _vehicles
+from coach_works.worker_app.queue import lock_row
 from coach_works.worker_app.supervisor import _supervisor, scope_filters
 from coach_works.worker_app.supervisor_actions import replayable_once
 
@@ -102,6 +103,20 @@ def _drafts(jobs: list[str]) -> dict:
 	return {row.coach_job: row.name for row in rows}
 
 
+def _latest_draft(job: str) -> str | None:
+	"""The job's newest draft, also one committed after this request began (a locking read)."""
+	rows = frappe.db.get_values(
+		"Quality Inspection",
+		{"coach_job": job, "docstatus": 0},
+		["name", "creation"],
+		as_dict=True,
+		# sorted here: ORDER BY creation could walk, and lock, every inspection
+		order_by=None,
+		for_update=True,
+	)
+	return max(rows, key=lambda row: row.creation).name if rows else None
+
+
 @frappe.whitelist(methods=["POST"])
 def qc_jobs() -> dict:
 	"""The supervisor's jobs at Quality Check, with how far each open draft is marked. Creates nothing."""
@@ -144,10 +159,17 @@ def qc_jobs() -> dict:
 @frappe.whitelist(methods=["POST"])
 def open_qc(job: str) -> dict:
 	"""The job's checklist by section, from its open draft or a new one."""
-	_scoped_job(job)
-	had_draft = _drafts([job])
-	qi = frappe.get_doc("Quality Inspection", start_qc(job))
-	if not had_draft:
+	# two of these at once take turns, so the second finds the draft the first one made
+	lock_row("Coach Job", job)
+	job_doc = _scoped_job(job)
+	draft = _latest_draft(job)
+	if draft and job_doc.stage == QC_STAGE:
+		qi = frappe.get_doc("Quality Inspection", draft)
+		qi.check_permission("read")
+	else:
+		# makes the draft, or refuses a job that is not at Quality Check
+		qi = frappe.get_doc("Quality Inspection", start_qc(job))
+	if not draft:
 		# ERPNext starts every point as Accepted; on the phone each one is marked by hand
 		for row in qi.readings:
 			row.status = ""
@@ -173,7 +195,10 @@ def open_qc(job: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def save_qc(inspection: str, marks: str | list, client_id: str, phone_now: str | None = None) -> dict:
-	"""Store the marks on the draft; `marks` is [{reading, status: "OK"|"NOT OK"|""}]."""
+	"""Store the marks on the draft; `marks` is [{reading, status: "OK"|"NOT OK"|""}].
+
+	With no marks it only clears a result picked on the desk, which would refuse a photo."""
+	lock_row("Quality Inspection", inspection)
 
 	def run() -> dict:
 		qi = frappe.get_doc("Quality Inspection", inspection)
@@ -194,6 +219,7 @@ def submit_qc(
 	inspection: str, marks: str | list, result: str, client_id: str, phone_now: str | None = None
 ) -> dict:
 	"""Store the marks, then submit with the overall result. A refused submit keeps the marks."""
+	lock_row("Quality Inspection", inspection)
 	_user, employee = _supervisor()
 
 	def save_marks() -> None:

@@ -11,6 +11,7 @@ from coach_works.setup.roles import sync_permissions, sync_roles
 from coach_works.tests.factory import make_worker
 from coach_works.worker_app import qc
 from coach_works.worker_app.test_api import new_id
+from coach_works.worker_app.test_queue import queries_of
 from coach_works.worker_app.test_supervisor_actions import NOT_YOURS
 
 ELECTRICAL_POINT = test_quality.ELECTRICAL_POINT
@@ -231,3 +232,80 @@ class TestWorkerQc(ERPNextTestSuite):
 		before = counts()
 		self.assertEqual(qc.submit_qc(opened["inspection"], marks, "FAIL", client_id), first)
 		self.assertEqual(counts(), before)
+
+	def test_save_qc_without_marks_clears_the_desk_result_for_a_photo(self):
+		opened = self.open()
+		reading = self.points(opened)[ELECTRICAL_POINT]["reading"]
+		qc.save_qc(opened["inspection"], [{"reading": reading, "status": "NOT OK"}], new_id())
+		frappe.db.set_value("Quality Inspection", opened["inspection"], "overall_result", "PASS")
+		self.assertEqual(qc.save_qc(opened["inspection"], [], new_id()), {"ok": True, "saved": 0})
+		self.assertFalse(self.inspection(opened).overall_result)
+		self.assertEqual(self.status_of(opened, ELECTRICAL_POINT), "Rejected")
+		with patch.object(frappe.local, "request", photo_request(), create=True):
+			self.assertTrue(qc.attach_qc_photo(opened["inspection"], reading)["photo"])
+
+	def test_writes_lock_their_row_before_any_other_read(self):
+		opened = self.open()
+		calls = {
+			"tabCoach Job": lambda: qc.open_qc(self.job.name),
+			"tabQuality Inspection": lambda: qc.save_qc(opened["inspection"], [], new_id()),
+		}
+		for table, call in calls.items():
+			first = queries_of(call)[0]
+			self.assertIn(table, first)
+			self.assertIn("FOR UPDATE", first.upper())
+		first = queries_of(lambda: qc.submit_qc(opened["inspection"], self.marks(opened), "PASS", new_id()))[
+			0
+		]
+		self.assertIn("tabQuality Inspection", first)
+		self.assertIn("FOR UPDATE", first.upper())
+
+	def test_open_qc_finds_the_draft_with_a_locking_read(self):
+		self.open()
+		drafts = [
+			query
+			for query in queries_of(self.open)
+			if "tabQuality Inspection`" in query and "coach_job" in query and "FOR UPDATE" in query.upper()
+		]
+		self.assertEqual(len(drafts), 1)
+
+	def test_open_qc_uses_the_draft_made_while_it_waited(self):
+		opened = {}
+
+		def wait(doctype, name):
+			# the request ahead of this one makes the draft and ends
+			with patch.object(qc, "lock_row"):
+				opened["first"] = self.open()
+
+		with patch.object(qc, "lock_row", side_effect=wait):
+			second = self.open()
+		self.assertEqual(second["inspection"], opened["first"]["inspection"])
+		self.assertEqual(frappe.db.count("Quality Inspection", {"coach_job": self.job.name}), 1)
+
+	def test_open_qc_refuses_a_draft_of_a_job_no_longer_at_quality_check(self):
+		self.open()
+		frappe.db.set_value("Coach Job", self.job.name, "stage", "Ready")
+		with self.assertRaises(frappe.ValidationError):
+			self.open()
+
+	def test_resend_that_waited_for_the_first_send_gets_its_result(self):
+		opened = self.open()
+		marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
+		sends = {
+			"save": lambda client_id: qc.save_qc(opened["inspection"], marks, client_id),
+			"submit": lambda client_id: qc.submit_qc(opened["inspection"], marks, "FAIL", client_id),
+		}
+		for name, send in sends.items():
+			client_id = new_id()
+			first = {}
+
+			def wait(doctype, docname, send=send, client_id=client_id, first=first):
+				# the first send, still running when the resend came, ends now
+				with patch.object(qc, "lock_row"):
+					first.update(send(client_id))
+
+			with patch.object(qc, "lock_row", side_effect=wait):
+				again = send(client_id)
+			self.assertTrue(first["ok"], name)
+			self.assertEqual(again, first, name)
+		self.assertEqual(self.inspection(opened).docstatus, 1)
