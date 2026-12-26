@@ -156,6 +156,15 @@ def login(phone: str, pin: str) -> dict:
 			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		_refuse_wrong()
 
+	answer = log_in_employee(employee)
+	_delete(_phone_key(phone10))
+	_delete(_ip_key(ip))
+	_delete(_day_key(phone10))
+	return answer
+
+
+def log_in_employee(employee: dict) -> dict:
+	"""Log in the User of an Employee who has proved who they are, if the phone app is for them."""
 	user = employee.user_id
 	if not frappe.db.get_value("User", user, "enabled"):
 		frappe.throw(_("This app is for workshop staff."), frappe.AuthenticationError)
@@ -170,9 +179,6 @@ def login(phone: str, pin: str) -> dict:
 	if not role:
 		frappe.throw(_("This app is for workshop staff."), frappe.AuthenticationError)
 
-	_delete(_phone_key(phone10))
-	_delete(_ip_key(ip))
-	_delete(_day_key(phone10))
 	frappe.local.login_manager.login_as(user)
 	return {"ok": True, "role": role, "name": employee.employee_name}
 

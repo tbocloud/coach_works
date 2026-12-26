@@ -373,9 +373,21 @@ body.cwp-locked {
 	margin-top: 8px;
 }
 
-.cwp-langs {
-	display: flex;
-	gap: 10px;
+a.cwp-btn {
+	text-align: center;
+	text-decoration: none;
+}
+
+.cwp-btn-whatsapp {
+	background: #0b6b43;
+	border-color: #0b6b43;
+	color: #fff;
+}
+
+.cwp-wa-step {
+	margin: 4px 0 12px;
+	font-size: 20px;
+	font-weight: 600;
 }
 
 .cwp-link {
