@@ -173,15 +173,15 @@ def webhook() -> Response:
 	return Response("ok", status=200, mimetype="text/plain")
 
 
-def _answer_address_check(args) -> Response:
+def _answer_address_check(query) -> Response:
 	# works before Enabled is ticked, so the webhook can be set up first
 	token = frappe.db.get_single_value(SETTINGS, "verify_token") or ""
-	given = args.get("hub.verify_token") or ""
-	if args.get("hub.mode") != "subscribe" or not token:
+	given = query.get("hub.verify_token") or ""
+	if query.get("hub.mode") != "subscribe" or not token:
 		return Response("", status=403, mimetype="text/plain")
 	if not hmac.compare_digest(token.encode(), given.encode()):
 		return Response("", status=403, mimetype="text/plain")
-	return Response(args.get("hub.challenge") or "", status=200, mimetype="text/plain")
+	return Response(query.get("hub.challenge") or "", status=200, mimetype="text/plain")
 
 
 def _is_signed(raw: bytes, header: str | None) -> bool:
