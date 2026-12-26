@@ -21,6 +21,22 @@ MAX_TOKENS = 2048
 # OpenAI's newer models refuse max_tokens; other OpenAI-compatible services may not know the new name
 COMPLETION_TOKENS_HOSTS = {"api.openai.com"}
 
+# OpenAI models from GPT-5.1 on: their chat completions take tools only without reasoning, and
+# older models refuse the field
+OPENAI_REASONING_MODELS = re.compile(r"^gpt-(5\.[1-9]|[6-9]|\d\d)")
+# what "Test connection" offers the model, so that a model that cannot use tools fails the test
+TEST_TOOLS = [
+	{
+		"type": "function",
+		"function": {
+			"name": "ping",
+			"description": "Does nothing",
+			"parameters": {"type": "object", "properties": {}},
+		},
+	}
+]
+TEST_TOKENS = 16
+
 CIRCUIT_SECONDS = 30 * 60
 CIRCUIT_KEY = "coach_works_assistant:circuit:{}"
 
@@ -169,13 +185,29 @@ def error_detail(body) -> str:
 	return str(body.get("message") or "") if isinstance(body, dict) else ""
 
 
+def _host(provider: Provider) -> str:
+	try:
+		return (urlparse(provider.base_url).hostname or "").lower()
+	except ValueError:
+		return ""
+
+
 def token_limit_name(provider: Provider) -> str:
 	"""The request field that caps the answer length for this provider."""
-	try:
-		host = (urlparse(provider.base_url).hostname or "").lower()
-	except ValueError:
-		host = ""
-	return "max_completion_tokens" if host in COMPLETION_TOKENS_HOSTS else "max_tokens"
+	return "max_completion_tokens" if _host(provider) in COMPLETION_TOKENS_HOSTS else "max_tokens"
+
+
+def no_reasoning(provider: Provider) -> dict:
+	"""The fields that switch reasoning off, which the tool calls of these services need.
+
+	DeepSeek reasons by default, and then refuses the next round unless its reasoning is sent back.
+	"""
+	host = _host(provider)
+	if host == "api.deepseek.com":
+		return {"thinking": {"type": "disabled"}}
+	if host == "api.openai.com" and OPENAI_REASONING_MODELS.match(provider.model):
+		return {"reasoning_effort": "none"}
+	return {}
 
 
 def call(
@@ -183,6 +215,7 @@ def call(
 ) -> dict:
 	"""One /chat/completions call: {"message", "input_tokens", "output_tokens"}."""
 	body = {"model": provider.model, "messages": messages, token_limit_name(provider): max_tokens}
+	body.update(no_reasoning(provider))
 	if tools:
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
@@ -322,7 +355,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def test(provider_name: str) -> dict:
-	"""One 1-token chat with a saved provider: {"ok": True} or {"ok": False, "kind", "message"}."""
+	"""One short chat, with a tool on offer, with a saved provider: {"ok": True} or {"ok": False, "kind", "message"}."""
 	frappe.only_for("System Manager")
 	rows = frappe.get_doc(SETTINGS).get("providers") or []
 	row = next((r for r in rows if r.provider_name == provider_name), None)
@@ -335,7 +368,7 @@ def test(provider_name: str) -> dict:
 		}
 	started = monotonic()
 	try:
-		result = call(provider, [{"role": "user", "content": "ping"}], None, max_tokens=1)
+		result = call(provider, [{"role": "user", "content": "ping"}], TEST_TOOLS, max_tokens=TEST_TOKENS)
 	except ProviderError as e:
 		log_usage(provider, 0, 0, started, error=e.summary)
 		return {"ok": False, "kind": e.kind, "message": reason_text(e.kind)}

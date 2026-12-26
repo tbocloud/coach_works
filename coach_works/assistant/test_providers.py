@@ -166,7 +166,26 @@ class TestProviders(ERPNextTestSuite):
 		self.assertEqual(result["ok"], False)
 		self.assertEqual(result["kind"], "auth")
 		self.assertNotIn("secret123456", str(result))
-		self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], 1)
+		self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], providers.TEST_TOKENS)
+		# a model that cannot use tools must fail the test, not the first question
+		self.assertEqual(post.call_args.kwargs["json"]["tools"], providers.TEST_TOOLS)
+
+	def test_reasoning_is_switched_off_where_tools_need_it(self):
+		openai, deepseek = "https://api.openai.com/v1", "https://api.deepseek.com"
+		off = {"reasoning_effort": "none"}
+		for base_url, model, wanted in (
+			(openai, "gpt-6-luna", off),
+			(openai, "gpt-5.4-mini", off),
+			(openai, "gpt-4.1-mini", {}),
+			(openai, "gpt-5-mini", {}),
+			(deepseek, "deepseek-flash", {"thinking": {"type": "disabled"}}),
+			("https://ai.example.com/v1", "gpt-6-luna", {}),
+		):
+			provider = providers.Provider("X", base_url, model, "key", 0, 0)
+			self.assertEqual(providers.no_reasoning(provider), wanted, model)
+			with patch.object(providers.requests, "post", return_value=reply(200, ok_body())) as post:
+				providers.call(provider, [{"role": "user", "content": "x"}], None)
+				self.assertLessEqual(wanted.items(), post.call_args.kwargs["json"].items())
 
 	def test_openai_gets_max_completion_tokens(self):
 		openai = providers.Provider("o", "https://api.openai.com/v1", "gpt-5", SECRET)
