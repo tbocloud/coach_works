@@ -2,7 +2,7 @@
 	"name": "Coach Works",
 	"short_name": "CW",
 	"description": "Start and stop work on your jobs.",
-	"lang": "ml",
+	"lang": "en",
 	"start_url": "/cw",
 	"scope": "/cw",
 	"display": "standalone",

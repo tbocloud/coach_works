@@ -1,4 +1,3 @@
-import ast
 import json
 import os
 import re
@@ -15,53 +14,6 @@ BUNDLE_JS = re.compile(r'<script[^>]+src="[^"]*cw\.bundle\.[\w.]*js"')
 BUNDLE_CSS = re.compile(r'<link[^>]+href="[^"]*cw\.bundle\.[\w.]*css"')
 METHOD_PATH = re.compile(r'"(coach_works\.worker_app\.[\w.]+)"')
 BOOT = re.compile(r'<script type="application/json" id="cwp-boot">(.*?)</script>', re.S)
-
-
-# "English": "Malayalam", as server_texts.js lists them
-SERVER_TEXT = re.compile(r'^\t("(?:[^"\\]|\\.)*"):\s*("(?:[^"\\]|\\.)*"),$', re.M)
-PLACEHOLDER = re.compile(r"\{\d+\}")
-# code outside worker_app that the phone's calls run: file -> its functions (None: all)
-PHONE_SERVICES = {
-	"services/production.py": {
-		"get_wip",
-		"issue_materials",
-		"_transfer_entry",
-		"set_missing_values",
-		"_refuse_shortage",
-		"return_materials",
-		"change_wip",
-		"finish_operation",
-		"require_operating_cost_account",
-		"_check_warehouse",
-		"_refuse_finished",
-		"_refuse_out_of_order",
-	},
-	"services/quality.py": {"start_qc", "final_job_card", "check_result"},
-	"services/company.py": {"get_company_settings"},
-	"events.py": {"job_card_validate", "_check_may_log"},
-}
-
-
-def refusals(path: str, functions: set | None = None) -> set[str]:
-	"""The texts a file's `frappe.throw(...)` calls can show, without their titles."""
-	with open(path, encoding="utf-8") as source:
-		tree = ast.parse(source.read())
-	roots = [tree]
-	if functions is not None:
-		roots = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in functions]
-		missing = functions - {node.name for node in roots}
-		if missing:
-			raise AssertionError(f"{path} has no {missing}")
-	texts = set()
-	for root in roots:
-		for call in ast.walk(root):
-			if not (isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "throw" and call.args):
-				continue
-			for node in ast.walk(call.args[0]):
-				if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_":
-					if isinstance(node.args[0], ast.Constant):
-						texts.add(node.args[0].value)
-	return texts
 
 
 class TestWorkerPage(ERPNextTestSuite):
@@ -176,27 +128,19 @@ class TestWorkerPage(ERPNextTestSuite):
 		with open(path, encoding="utf-8") as source:
 			return source.read()
 
-	def test_refusals_the_phone_can_get_are_in_malayalam(self):
-		texts = {
-			json.loads(en): json.loads(ml)
-			for en, ml in SERVER_TEXT.findall(self.app_source("server_texts.js"))
-		}
-		self.assertGreater(len(texts), 60)
-		app = frappe.get_app_path("coach_works")
-		folder = os.path.join(app, "worker_app")
-		wanted = set()
+	def test_the_phone_page_is_in_english_only(self):
+		folder = frappe.get_app_path("coach_works", "public", "js", "worker_app")
 		for name in os.listdir(folder):
-			if name.endswith(".py") and not name.startswith("test_"):
-				wanted |= refusals(os.path.join(folder, name))
-		for name, functions in PHONE_SERVICES.items():
-			wanted |= refusals(os.path.join(app, *name.split("/")), functions)
-		self.assertIn("This job is not yours.", wanted)
-		self.assertEqual(sorted(wanted - set(texts)), [])
-		for english, malayalam in texts.items():
-			self.assertRegex(malayalam, "[\u0d00-\u0d7f]", english)
-			self.assertLessEqual(
-				set(PLACEHOLDER.findall(malayalam)), set(PLACEHOLDER.findall(english)), english
-			)
+			self.assertNotRegex(self.app_source(name), "[\u0d00-\u0d7f]", name)
+		html, _boot = self.page("Guest")
+		self.assertIn('<html lang="en">', html)
+
+	def test_guest_page_offers_whatsapp_only_when_it_is_set_up(self):
+		settings = "Coach Works WhatsApp Settings"
+		frappe.db.set_single_value(settings, "enabled", 0)
+		self.assertFalse(self.page("Guest")[1]["whatsapp_login"])
+		frappe.db.set_single_value(settings, "enabled", 1)
+		self.assertTrue(self.page("Guest")[1]["whatsapp_login"])
 
 	def test_bundle_calls_whitelisted_methods(self):
 		paths = set(METHOD_PATH.findall(self.app_source("queue.js")))
@@ -204,6 +148,9 @@ class TestWorkerPage(ERPNextTestSuite):
 		self.assertLessEqual({f"coach_works.worker_app.supervisor_actions.{name}" for name in actions}, paths)
 		qc = {"qc_jobs", "open_qc", "save_qc", "submit_qc", "attach_qc_photo"}
 		self.assertLessEqual({f"coach_works.worker_app.qc.{name}" for name in qc}, paths)
+		self.assertLessEqual(
+			{f"coach_works.worker_app.whatsapp.{name}" for name in ("start", "finish")}, paths
+		)
 		for path in paths:
 			self.assertIn(frappe.get_attr(path), frappe.whitelisted, path)
 
@@ -214,7 +161,6 @@ class TestWorkerPage(ERPNextTestSuite):
 		self.assertIn("queue.callOnline(", source)
 		self.assertNotIn("enqueue", source)
 		strings = self.app_source("strings.js")
-		self.assertIn('needs_network: "നെറ്റ്‌വർക്ക് വേണം"', strings)
 		self.assertIn('needs_network: "Needs network"', strings)
 
 	def test_qc_is_online_only_and_photos_go_between_save_and_submit(self):

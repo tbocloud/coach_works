@@ -1,13 +1,13 @@
 // The screens of the phone page: login, the worker's cards, and the supervisor's cards by place.
 // Server and user text is only ever put on the page as text (h() makes text nodes), never as HTML.
-import { LANGS, getLang, setLang, t } from "./strings";
-import { serverText } from "./server_texts";
+import { t } from "./strings";
 import * as store from "./store";
 import * as queue from "./queue";
 import { resizePhoto } from "./photo";
 import { cardActions } from "./supervisor_actions";
 import { loadQc, qcPanel, startQc } from "./qc";
 import { unsentChecklists } from "./qc_kept";
+import { keptRequest, startRequest, waitingPanel } from "./whatsapp_login";
 
 const TICK_MS = 10 * 1000;
 const FUTURE_SLACK_MS = 60 * 1000;
@@ -25,6 +25,8 @@ const state = {
 	rows: [],
 	needLogin: false,
 	loginDrawn: false,
+	// the person chose the PIN on the login screen
+	usePin: false,
 	// the supervisor's tab: "cards" or "qc"
 	tab: "cards",
 };
@@ -65,13 +67,9 @@ export function formatDuration(ms) {
 	return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-function locale() {
-	return getLang() === "ml" ? "ml-IN" : "en-IN";
-}
-
 function clock(ms) {
 	if (ms === null || ms === undefined) return "";
-	return new Date(ms).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
+	return new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 }
 
 export function cardName(card) {
@@ -437,9 +435,9 @@ function tick() {
 	}
 }
 
-// Why the server refused an action, as it is stored: in English, maybe with markup
+// Why the server refused an action, as it is stored: maybe with markup
 function reasonText(reason) {
-	return serverText(queue.plainText(reason));
+	return queue.plainText(reason);
 }
 
 // Keep (or, if the phone cannot keep it, send at once) an action. Resolves with null when it is
@@ -931,39 +929,70 @@ function supervisorScreen() {
 
 // ---------- login, not-staff, menu ----------
 
-function langSwitch(onDone) {
-	return h(
-		"div",
-		{ class: "cwp-langs", role: "group", "aria-label": t("language") },
-		LANGS.map(([code, label]) =>
-			h(
-				"button",
-				{
-					type: "button",
-					class: "cwp-btn cwp-btn-plain" + (getLang() === code ? " cwp-on" : ""),
-					"aria-pressed": getLang() === code ? "true" : "false",
-					lang: code,
-					onclick: () => {
-						setLang(code);
-						state.loginDrawn = false;
-						render();
-						if (onDone) onDone();
-					},
-				},
-				label
-			)
-		)
-	);
+function redrawLogin() {
+	state.loginDrawn = false;
+	render();
 }
 
-function loginScreen() {
-	const phone = h("input", {
+// Logging in as another person removes the last person's unsent work: ask first
+async function mayLogIn(phone10) {
+	// a QC checklist with unsent marks or photos counts as one
+	const unsentJobs =
+		unsentChecklists() +
+		state.rows.filter(
+			(row) =>
+				(row.status === "waiting" || row.status === "refused") &&
+				row.method !== "attach_photo"
+		).length;
+	if (!unsentJobs || (await ownerPhone()) === phone10) return true;
+	return confirmSheet(t("unsent_switch", { n: unsentJobs }));
+}
+
+async function loggedIn(phone10) {
+	// whose phone number the work kept on this phone belongs to, from the next page on
+	await store.cacheSet("login_phone", phone10).catch(() => null);
+	// the new session's CSRF token comes with the page
+	window.location.reload();
+}
+
+// A login form: `check(digits)` gives the text to show when something is missing, and
+// `send(digits)` does the work.
+function loginForm({ fields, phone, label, style, check, send }) {
+	const error = h("p", { class: "cwp-error", role: "alert" });
+	const submit = h("button", { type: "submit", class: `cwp-btn ${style}` }, label);
+	const form = h("form", { class: "cwp-login", novalidate: true }, fields, error, submit);
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const digits = phone.value.replace(/\D/g, "");
+		error.textContent = check(digits) || "";
+		if (error.textContent || !(await mayLogIn(digits.slice(-10)))) return;
+		submit.disabled = true;
+		submit.textContent = t("login_wait");
+		try {
+			await send(digits);
+			return;
+		} catch (e) {
+			error.textContent =
+				e.kind === "network" ? t("no_network") : e.text || t("server_error");
+		}
+		submit.disabled = false;
+		submit.textContent = label;
+	});
+	return form;
+}
+
+function phoneInput() {
+	return h("input", {
 		type: "tel",
 		inputmode: "numeric",
 		autocomplete: "tel",
 		class: "cwp-input cwp-input-big",
 		maxlength: 16,
 	});
+}
+
+function pinForm() {
+	const phone = phoneInput();
 	const pin = h("input", {
 		type: "password",
 		inputmode: "numeric",
@@ -972,60 +1001,56 @@ function loginScreen() {
 		class: "cwp-input cwp-input-big",
 		maxlength: 4,
 	});
-	const error = h("p", { class: "cwp-error", role: "alert" });
-	const submit = h("button", { type: "submit", class: "cwp-btn cwp-btn-primary" }, t("login"));
-	const form = h(
-		"form",
-		{ class: "cwp-login", novalidate: true },
-		h("label", { class: "cwp-label" }, t("phone"), phone),
-		h("label", { class: "cwp-label" }, t("pin"), pin),
-		error,
-		submit
-	);
-	form.addEventListener("submit", async (event) => {
-		event.preventDefault();
-		const digits = phone.value.replace(/\D/g, "");
-		if (digits.length < 10 || !/^\d{4}$/.test(pin.value)) {
-			error.textContent = t("need_phone_pin");
-			return;
-		}
-		const phone10 = digits.slice(-10);
-		// a QC checklist with unsent marks or photos counts as one
-		const unsentJobs =
-			unsentChecklists() +
-			state.rows.filter(
-				(row) =>
-					(row.status === "waiting" || row.status === "refused") &&
-					row.method !== "attach_photo"
-			).length;
-		if (unsentJobs && (await ownerPhone()) !== phone10) {
-			// another person's unsent work is removed when the new person's page opens
-			const yes = await confirmSheet(t("unsent_switch", { n: unsentJobs }));
-			if (!yes) return;
-		}
-		submit.disabled = true;
-		submit.textContent = t("login_wait");
-		error.textContent = "";
-		try {
-			const answer = await queue.login(digits, pin.value);
-			if (answer && answer.ok) {
-				// whose phone number the work kept on this phone belongs to, from the next page on
-				await store.cacheSet("login_phone", phone10).catch(() => null);
-				// the new session's CSRF token comes with the page
-				window.location.reload();
-				return;
-			}
-			error.textContent = t("server_error");
-		} catch (e) {
-			error.textContent =
-				e.kind === "network" ? t("no_network") : e.message || t("server_error");
-		}
-		submit.disabled = false;
-		submit.textContent = t("login");
+	return loginForm({
+		fields: [
+			h("label", { class: "cwp-label" }, t("phone"), phone),
+			h("label", { class: "cwp-label" }, t("pin"), pin),
+		],
+		phone,
+		label: t("login"),
+		style: "cwp-btn-primary",
+		check: (digits) =>
+			digits.length < 10 || !/^\d{4}$/.test(pin.value) ? t("need_phone_pin") : null,
+		send: async (digits) => {
+			await queue.login(digits, pin.value);
+			await loggedIn(digits.slice(-10));
+		},
 	});
+}
+
+function whatsappForm() {
+	const kept = keptRequest();
+	if (kept) {
+		return waitingPanel(kept, {
+			onDone: () => loggedIn(kept.phone.slice(-10)),
+			onAgain: redrawLogin,
+		});
+	}
+	const phone = phoneInput();
+	const form = loginForm({
+		fields: h("label", { class: "cwp-label" }, t("phone"), phone),
+		phone,
+		label: t("wa_login"),
+		style: "cwp-btn-whatsapp",
+		check: (digits) => (digits.length < 10 ? t("wa_need_phone") : null),
+		send: async (digits) => {
+			const login = await startRequest(digits);
+			form.replaceWith(
+				waitingPanel(login, {
+					onDone: () => loggedIn(digits.slice(-10)),
+					onAgain: redrawLogin,
+				})
+			);
+		},
+	});
+	return form;
+}
+
+function loginScreen() {
 	const unsent =
 		unsentChecklists() > 0 ||
 		state.rows.some((row) => row.status === "waiting" || row.status === "refused");
+	const whatsapp = Boolean(state.boot.whatsapp_login);
 	return [
 		h("header", { class: "cwp-header" }, h("h1", { class: "cwp-title" }, "Coach Works")),
 		h(
@@ -1033,8 +1058,21 @@ function loginScreen() {
 			{ class: "cwp-main" },
 			state.needLogin ? h("p", { class: "cwp-note" }, t("login_again")) : null,
 			unsent ? h("p", { class: "cwp-note cwp-note-bad" }, t("unsent_on_phone")) : null,
-			form,
-			langSwitch(),
+			whatsapp && !state.usePin ? whatsappForm() : pinForm(),
+			whatsapp
+				? h(
+						"button",
+						{
+							type: "button",
+							class: "cwp-btn cwp-btn-plain",
+							onclick: () => {
+								state.usePin = !state.usePin;
+								redrawLogin();
+							},
+						},
+						t(state.usePin ? "wa_use_whatsapp" : "wa_use_pin")
+				  )
+				: null,
 			h("a", { class: "cwp-link", href: "/login?redirect-to=/cw" }, t("office_login"))
 		),
 	];
@@ -1091,8 +1129,6 @@ async function clearShellCaches() {
 function openMenu() {
 	const { body, close } = openSheet(t("menu"));
 	append(body, [
-		h("h3", { class: "cwp-label" }, t("language")),
-		langSwitch(close),
 		h(
 			"button",
 			{
@@ -1188,11 +1224,9 @@ export async function startApp(root) {
 		state.boot = {};
 	}
 	state.role = state.boot.role || "guest";
-	setLang(getLang());
 	queue.configure({
 		csrfToken: state.boot.csrf_token,
 		text: t,
-		serverText,
 		onChange: refreshRows,
 		onAuthLost: () => {
 			state.needLogin = true;

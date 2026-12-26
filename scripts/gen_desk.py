@@ -76,6 +76,8 @@ SPEC = {
 						("doctype", "QC Templates", "Quality Inspection Template"),
 						("doctype", "Items", "Item"),
 						("doctype", "Settings", "Coach Works Settings"),
+						("doctype", "AI Settings", "Coach Works AI Settings"),
+						("doctype", "WhatsApp Login", "Coach Works WhatsApp Settings"),
 					],
 				),
 			],

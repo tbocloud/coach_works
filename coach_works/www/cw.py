@@ -7,6 +7,7 @@ import frappe.sessions
 from frappe.utils import get_system_timezone, now_datetime
 
 from coach_works.worker_app.auth import app_role, employee_of
+from coach_works.worker_app.whatsapp import is_enabled as whatsapp_login_enabled
 
 no_cache = 1
 sitemap = 0
@@ -19,6 +20,7 @@ def get_context(context):
 		"role": "guest",
 		"csrf_token": None,
 		"employee_name": None,
+		"whatsapp_login": whatsapp_login_enabled(),
 		# times a supervisor types are sent on the site's clock, whatever the phone's zone
 		"time_zone": get_system_timezone(),
 		"utc_offset_minutes": round(
@@ -40,5 +42,4 @@ def get_context(context):
 	context.app_role = boot["role"]
 	context.csrf_token = boot["csrf_token"]
 	context.boot = boot
-	context.html_lang = "ml"
 	return context

@@ -32,6 +32,14 @@ Each job has one big blue button for its next step. The coloured line at the top
 
 **Subcontracted work**: on its Job Card, **Send Materials** sends the materials to the subcontractor, and **Received from Subcontractor** brings the finished work back.
 
+### Phone app login
+
+Workers and supervisors open `/cw` and log in with their mobile number and PIN, or by sending one WhatsApp message from their own phone.
+
+To switch on WhatsApp login, open **Setup → WhatsApp Login** and fill the business number, Phone Number ID and App Secret from Meta. The page shows the Callback URL and Verify Token to paste in Meta. Only messages from staff to the business are used, and Meta does not charge for those. The app never sends a message back.
+
+The assistant's keys are under **Setup → AI Settings**.
+
 ### Demo data
 
 A System Manager can load sample masters, stock and one job at each stage. The customers end in "(Demo)" and the vehicle numbers have "DEMO" in them. Running it again adds nothing.

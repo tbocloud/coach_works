@@ -19,6 +19,8 @@ import * as store from "./store";
 
 export const METHODS = {
 	login: "coach_works.worker_app.auth.login",
+	wa_start: "coach_works.worker_app.whatsapp.start",
+	wa_finish: "coach_works.worker_app.whatsapp.finish",
 	my_cards: "coach_works.worker_app.api.my_cards",
 	start: "coach_works.worker_app.api.start",
 	stop: "coach_works.worker_app.api.stop",
@@ -62,10 +64,8 @@ const config = {
 	onChange: () => {},
 	onAuthLost: () => {},
 	onSent: () => {},
-	// the text for a key, in the current language
+	// the text for a key
 	text: (key) => key,
-	// a text of the server, in the current language
-	serverText: (text) => text,
 };
 let flushing = false;
 let flushAgain = false;
@@ -147,12 +147,12 @@ export function plainText(text) {
 }
 
 export class CallError extends Error {
-	constructor(kind, message, status, text = message) {
+	constructor(kind, message, status) {
 		super(message || kind);
 		// "network" | "server" | "auth" | "refused", and from callOnline "offline" | "unknown"
 		this.kind = kind;
-		// the server's own words, when it sent any; `message` has them in the phone's language
-		this.text = text || null;
+		// `message` without the fallback to the kind
+		this.text = message || null;
 		this.status = status;
 	}
 }
@@ -208,10 +208,9 @@ async function post(method, body, headers, options = {}) {
 	}
 	if (response.ok) return data ? data.message : null;
 	const text = serverMessage(data);
-	const message = text && config.serverText(text);
 	const excType = data && data.exc_type;
 	if (response.status >= 500 || response.status === TOO_MANY_REQUESTS) {
-		throw new CallError("server", message || serverErrorText(), response.status, text);
+		throw new CallError("server", text || serverErrorText(), response.status);
 	}
 	const sessionGone =
 		response.status === FORBIDDEN ||
@@ -219,9 +218,9 @@ async function post(method, body, headers, options = {}) {
 		excType === "SessionExpired" ||
 		(response.status === 401 && !options.isLogin);
 	if (sessionGone) {
-		throw new CallError("auth", message, response.status, text);
+		throw new CallError("auth", text, response.status);
 	}
-	throw new CallError("refused", message || serverErrorText(), response.status, text);
+	throw new CallError("refused", text || serverErrorText(), response.status);
 }
 
 // A direct call (not queued): resolves with `message`, or throws a CallError
@@ -237,6 +236,14 @@ export function call(method, args, options) {
 // The login answer's message is shown to the person as it is, even for a 401
 export function login(phone, pin) {
 	return call("login", { phone, pin }, { isLogin: true });
+}
+
+export function startWhatsapp(phone) {
+	return call("wa_start", { phone }, { isLogin: true });
+}
+
+export function finishWhatsapp(request) {
+	return call("wa_finish", { request }, { isLogin: true });
 }
 
 // ---------- online only: stock moves, place, finish, QC ----------
@@ -280,8 +287,7 @@ async function postOnline(send, deadline, tryLimit = Infinity) {
 	} catch (error) {
 		if (error.kind !== "auth") throw error;
 		if (!(await sessionIsGone(error, deadline))) {
-			const message = error.text && config.serverText(error.text);
-			throw new CallError("refused", message || serverErrorText(), error.status, error.text);
+			throw new CallError("refused", error.text || serverErrorText(), error.status);
 		}
 		config.onAuthLost();
 		throw new CallError("auth", config.text("login_again"), error.status);
@@ -394,12 +400,7 @@ export async function callOnline(method, args, { basis = null, id = null, resend
 			}
 			if (answer && answer.refused) {
 				const text = plainText(answer.reason);
-				throw new CallError(
-					"refused",
-					config.serverText(text) || serverErrorText(),
-					undefined,
-					text
-				);
+				throw new CallError("refused", text || serverErrorText());
 			}
 			// pending on the server, or the answer was cut off on its way
 		} catch (error) {

@@ -1,0 +1,88 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "business_number",
+  "phone_number_id",
+  "app_secret",
+  "country_code",
+  "webhook_section",
+  "webhook_help",
+  "verify_token"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "description": "Workers and supervisors log in to the phone app by sending one WhatsApp message. The PIN still works."
+  },
+  {
+   "fieldname": "business_number",
+   "fieldtype": "Data",
+   "label": "WhatsApp Business Number",
+   "description": "With the country code, for example 919847012345. The login message is sent to this number.",
+   "mandatory_depends_on": "enabled"
+  },
+  {
+   "fieldname": "phone_number_id",
+   "fieldtype": "Data",
+   "label": "Phone Number ID",
+   "description": "From Meta: WhatsApp, API Setup",
+   "mandatory_depends_on": "enabled"
+  },
+  {
+   "fieldname": "app_secret",
+   "fieldtype": "Password",
+   "label": "App Secret",
+   "description": "From Meta: App settings, Basic",
+   "mandatory_depends_on": "enabled"
+  },
+  {
+   "fieldname": "country_code",
+   "fieldtype": "Data",
+   "label": "Country Code",
+   "default": "91",
+   "description": "Used for Employee mobile numbers saved with 10 digits"
+  },
+  {
+   "fieldname": "webhook_section",
+   "fieldtype": "Section Break",
+   "label": "Webhook"
+  },
+  {
+   "fieldname": "webhook_help",
+   "fieldtype": "HTML",
+   "label": "Webhook Help"
+  },
+  {
+   "fieldname": "verify_token",
+   "fieldtype": "Data",
+   "label": "Verify Token",
+   "read_only": 1,
+   "description": "Made when you save. Paste it in Meta with the Callback URL."
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-26 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Job Work",
+ "name": "Coach Works WhatsApp Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}
