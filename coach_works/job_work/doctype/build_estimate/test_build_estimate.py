@@ -99,6 +99,39 @@ class TestBuildEstimate(ERPNextTestSuite):
 		own = make_estimate(build_template=template.name).insert()
 		self.assertEqual(own.operations[0].planned_hours, 10)
 
+	def test_template_chosen_on_saved_estimate_fills_rows(self):
+		from coach_works.job_work.doctype.coach_job.coach_job import make_estimate as make_job_estimate
+
+		ws = make_workstation("_Test Coach WS", "Work In Progress - _TC", 100)
+		op = make_operation("_Test Coach Op", ws)
+		item = make_stock_item("_Test Coach Plate", 50)
+		template = frappe.get_doc(
+			{
+				"doctype": "Build Template",
+				"template_name": "_Test Late Template",
+				"operations": [{"operation": op, "workstation": ws, "planned_hours": 4}],
+				"materials": [{"operation": op, "item_code": item, "qty": 2, "uom": "Nos", "rate": 50}],
+				"quote_lines": [{"description": "Body work", "qty": 1, "rate": 1000, "is_body_work": 1}],
+			}
+		).insert()
+
+		# a job without a template, as Start Job on a Lead makes it
+		doc = frappe.get_doc("Build Estimate", make_job_estimate(make_coach_job().name))
+		self.assertFalse(doc.operations)
+		doc.build_template = template.name
+		doc.save()
+		doc.reload()
+		self.assertEqual(doc.operations[0].planned_hours, 4)
+		self.assertEqual(doc.materials[0].qty, 2)
+		self.assertEqual(doc.quote_lines[0].description, "Body work")
+		self.assertEqual(doc.material_cost, 100)
+
+		# rows already entered are kept
+		own = make_estimate().insert()
+		own.build_template = template.name
+		own.save()
+		self.assertEqual(own.operations[0].planned_hours, 10)
+
 	def test_copy_from_job(self):
 		source = make_estimate(job=make_coach_job().name).insert()
 		source.db_set("status", "Accepted")

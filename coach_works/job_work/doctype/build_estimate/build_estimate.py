@@ -17,6 +17,16 @@ class BuildEstimate(Document):
 		if self.build_template:
 			fill_from_template(self, self.build_template)
 
+	def before_validate(self):
+		# a job started from a Lead has no template, so it is often chosen on the saved estimate
+		if (
+			not self.is_new()
+			and self.status == "Draft"
+			and self.build_template
+			and self.has_value_changed("build_template")
+		):
+			fill_from_template(self, self.build_template)
+
 	def validate(self):
 		validate_lines(self)
 		compute_row_amounts(self)
