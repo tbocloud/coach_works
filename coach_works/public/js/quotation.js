@@ -14,7 +14,19 @@ frappe.ui.form.on("Quotation", {
 							freeze: true,
 							freeze_message: __("Making the order..."),
 						});
-						if (message) frappe.set_route("Form", "Sales Order", message);
+						if (!message) return;
+						frappe.show_alert({
+							message: __("Accepted. Order: {0}", [
+								frappe.utils.get_form_link("Sales Order", message, true),
+							]),
+							indicator: "green",
+						});
+						// back to the job for its next step; drop the copy opened before its stage changed
+						const job = frappe.get_doc("Coach Job", d.coach_job);
+						if (job && !job.__unsaved) {
+							frappe.model.remove_from_locals("Coach Job", d.coach_job);
+						}
+						frappe.set_route("Form", "Coach Job", d.coach_job);
 					}
 				);
 			});
