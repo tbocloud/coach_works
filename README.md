@@ -11,7 +11,7 @@ Each job has one big blue button for its next step. The coloured line at the top
 | Lead | Lead | **Start Job** | Makes the customer, the vehicle and a new job (stage *Enquiry*). |
 | Estimate | Job | **Make Estimate** | Opens the estimate with the build template filled in (stage *Estimating*). |
 | Quotation | Estimate | **Make Quotation** | Makes the quotation from the estimate's price lines. Check it and submit it (stage *Quoted*). On the job, **Open Quotation** opens it again. |
-| Order | Quotation | **Accept** | The customer said yes: makes the order with the 60-20-20 payment terms (stage *Ordered*). |
+| Order | Quotation | **Accept** | The customer said yes: makes the order with the 60-20-20 payment terms and opens the job again (stage *Ordered*). |
 | | Quotation | **Reject** | The customer said no: write the reason. |
 | Start Work | Job | **Start Work** | Check where each work step is done, then press Start. The first work step's materials leave the store (stage *In Work*). |
 | Issue Materials | Job or Job Card | **Issue Materials** | Moves a work step's materials from the store to where the work is done. |
