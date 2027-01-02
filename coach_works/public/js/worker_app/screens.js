@@ -4,7 +4,7 @@ import { t } from "./strings";
 import * as store from "./store";
 import * as queue from "./queue";
 import { resizePhoto } from "./photo";
-import { cardActions } from "./supervisor_actions";
+import { cardActions, openReworkDoneSheet } from "./supervisor_actions";
 import { loadQc, qcPanel, startQc } from "./qc";
 import { unsentChecklists } from "./qc_kept";
 import { keptRequest, startRequest, waitingPanel } from "./whatsapp_login";
@@ -564,6 +564,19 @@ function openStopSheet(card) {
 	refresh();
 }
 
+// A rework card's badge and what to fix
+function reworkPart(card) {
+	if (!card.is_rework) return null;
+	return [
+		h("span", { class: "cwp-badge" }, t("rework")),
+		h(
+			"ul",
+			{ class: "cwp-people" },
+			(card.to_fix || []).map((line) => h("li", null, line))
+		),
+	];
+}
+
 function workerCard(card, cards) {
 	const running = Boolean(card.since);
 	const blocked = Boolean(card.blocked_by) && !running;
@@ -584,6 +597,7 @@ function workerCard(card, cards) {
 		h("div", { class: "cwp-card-title" }, card.vehicle || card.job || card.job_card),
 		card.operation ? h("div", { class: "cwp-card-op" }, card.operation) : null,
 		card.workstation ? h("div", { class: "cwp-card-place" }, card.workstation) : null,
+		reworkPart(card),
 		running ? h("div", { class: "cwp-card-now" }, t("working_now")) : null,
 		meta.length ? h("div", { class: "cwp-card-meta" }, meta) : null,
 		blocked ? h("div", { class: "cwp-blocked" }, t("blocked", { op: card.blocked_by })) : null,
@@ -606,7 +620,18 @@ function workerCard(card, cards) {
 						onclick: () => onStart(card, cards),
 					},
 					t("start")
+			  ),
+		card.is_rework && card.worked && !running && !card.pending
+			? h(
+					"button",
+					{
+						type: "button",
+						class: "cwp-btn cwp-btn-primary",
+						onclick: () => openReworkDoneSheet(card),
+					},
+					t("rework_done")
 			  )
+			: null
 	);
 }
 
@@ -783,6 +808,7 @@ function supervisorCard(card, hasWorkers, waitingCards) {
 		{ class: "cwp-card" + (card.blocked_by ? " cwp-card-blocked" : "") },
 		h("div", { class: "cwp-card-title" }, card.vehicle || card.job || card.job_card),
 		card.operation ? h("div", { class: "cwp-card-op" }, card.operation) : null,
+		reworkPart(card),
 		card.blocked_by
 			? h("div", { class: "cwp-blocked" }, t("blocked", { op: card.blocked_by }))
 			: null,

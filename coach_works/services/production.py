@@ -17,6 +17,7 @@ from coach_works.services.company import find_wip, get_company_settings, job_com
 from coach_works.services.estimate import first_operation_warning, require_subcontract_suppliers
 from coach_works.services.items import ensure_job_item
 from coach_works.services.projects import ensure_project
+from coach_works.services.rework import has_open_rework
 from coach_works.services.selling import _build_item as build_item
 from coach_works.services.selling import refuse_closed_job
 from coach_works.services.stage import advance_stage, set_stage
@@ -246,7 +247,8 @@ def additional_to_start(job: str) -> list[str]:
 
 
 def move_to_quality_check(job: str, work_order: str) -> None:
-	"""After a Work Order's last operation: Quality Check, unless another Work Order of the job is still open.
+	"""After a Work Order's last operation or a rework card: Quality Check, unless another Work Order or
+	rework card of the job is still open.
 
 	With additional work a job has more than one Work Order; QC checks the whole vehicle once.
 	"""
@@ -261,6 +263,8 @@ def move_to_quality_check(job: str, work_order: str) -> None:
 		fields=["name", "qty", "produced_qty"],
 	)
 	if any(flt(row.produced_qty) < flt(row.qty) for row in others):
+		return
+	if has_open_rework(job):
 		return
 	advance_stage(job, "Quality Check")
 
@@ -1039,7 +1043,8 @@ def change_wip(job_card: str, workstation: str | None, wip_warehouse: str) -> No
 		wip_warehouse, jc.company, _("the work store of {0}").format(jc.operation)
 	)
 
-	if wip_warehouse != jc.wip_warehouse:
+	# a rework card moves alone: it takes no output, and the Work Order's operation is already done
+	if wip_warehouse != jc.wip_warehouse and not jc.is_corrective_job_card:
 		previous = _previous_operation(jc)
 		if previous:
 			cards = frappe.get_all(
@@ -1067,7 +1072,7 @@ def change_wip(job_card: str, workstation: str | None, wip_warehouse: str) -> No
 	if workstation != jc.workstation:
 		values["hour_rate"] = flt(frappe.get_cached_value("Workstation", workstation, "hour_rate"))
 	jc.db_set(values)
-	if jc.operation_id:
+	if jc.operation_id and not jc.is_corrective_job_card:
 		frappe.db.set_value("Work Order Operation", jc.operation_id, values)
 
 
@@ -1088,13 +1093,19 @@ def _previous_operation(jc):
 
 
 @frappe.whitelist()
-def finish_operation(job_card: str) -> str:
-	"""Close the operation: submit its Job Card and make its output. Returns the Manufacture entry.
+def finish_operation(job_card: str) -> str | None:
+	"""Close the operation: submit its Job Card and make its output. Returns the Manufacture entry;
+	a rework card makes none.
 
-	After the last operation the job moves to Quality Check.
+	After the last operation, or the last rework card, the job moves to Quality Check.
 	"""
 	jc = frappe.get_doc("Job Card", job_card)
 	jc.check_permission("write")
+	return finish_card(jc)
+
+
+def finish_card(jc) -> str | None:
+	"""`finish_operation` for a card the caller has checked the user may finish."""
 	_refuse_finished(jc)
 	if jc.is_subcontracted:
 		frappe.throw(
@@ -1115,7 +1126,8 @@ def finish_operation(job_card: str) -> str:
 			title=_("Materials not issued"),
 		)
 
-	require_operating_cost_account(jc.company)
+	if not jc.is_corrective_job_card:
+		require_operating_cost_account(jc.company)
 
 	now = now_datetime()
 	for row in jc.time_logs:
@@ -1129,6 +1141,9 @@ def finish_operation(job_card: str) -> str:
 		jc.time_logs[-1].completed_qty = flt(jc.time_logs[-1].completed_qty) + short
 	jc.is_paused = 0
 	jc.submit()
+	if jc.is_corrective_job_card:
+		# job_card_on_submit (events.py) moves the job
+		return None
 
 	entry = jc.make_stock_entry_for_semi_fg_item(auto_submit=True)
 

@@ -19,6 +19,7 @@ Each job has one big blue button for its next step. The coloured line at the top
 | | Job Card | **Change Place** | Moves the work step to another shed before its materials are issued. |
 | Finish | Job Card | **Finish** | The work step is done. After the last one the vehicle goes to *Quality Check*. |
 | QC | Job | **Quality Check** | Opens the checklist. Mark each point OK or NOT OK, choose PASS, FAIL or REWORK REQUIRED, and submit. PASS makes the job *Ready*. |
+| Rework | Phone app | **Rework done** | After REWORK REQUIRED the job goes back to *In Work*, and the workers of each operation with NOT OK points get a rework card with what to fix. They Start, Stop and tap **Rework done** (or the supervisor presses **Finish**). After the last one the vehicle is at *Quality Check* again. |
 | Deliver | Job | **Deliver** | Hands the vehicle over and makes the delivery note (stage *Delivered*). Only after a QC PASS. |
 | Invoice | Job | **Make Invoice** | Makes the bill as a draft, with the advances taken off. Check it and submit it. |
 

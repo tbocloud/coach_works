@@ -86,6 +86,19 @@ class TestWorkerQc(ERPNextTestSuite):
 		qc.save_qc(opened["inspection"], [{"reading": point["reading"], "status": "OK"}], new_id())
 		self.assertEqual(self.listed()["marked"], 1)
 
+	def test_qc_jobs_gives_the_result_of_the_last_submitted_check(self):
+		self.assertIsNone(self.listed()["last_result"])
+		for result in ("FAIL", "REWORK REQUIRED"):
+			opened = self.open()
+			marks = self.marks(opened, not_ok=[ELECTRICAL_POINT])
+			answer = qc.submit_qc(opened["inspection"], marks, result, new_id())
+			self.assertTrue(answer["ok"], answer)
+			# as after the rework is finished (see test_rework)
+			frappe.db.set_value("Coach Job", self.job.name, "stage", "Quality Check")
+			row = self.listed()
+			# the next check is not started, and the last one is not lost
+			self.assertEqual((row["inspection"], row["last_result"]), (None, result))
+
 	def test_open_qc_of_a_checklist_started_on_the_desk_is_blank_too(self):
 		draft = test_quality.start_qc(self.job.name)
 		opened = self.open()

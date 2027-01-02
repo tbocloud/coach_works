@@ -78,6 +78,7 @@ doc_events = {
 	"Job Card": {
 		"before_insert": "coach_works.events.job_card_before_insert",
 		"validate": "coach_works.events.job_card_validate",
+		"on_submit": "coach_works.events.job_card_on_submit",
 		"onload": "coach_works.events.job_card_onload",
 	},
 	"Stock Entry": {

@@ -25,6 +25,7 @@ export const METHODS = {
 	start: "coach_works.worker_app.api.start",
 	stop: "coach_works.worker_app.api.stop",
 	attach_photo: "coach_works.worker_app.api.attach_photo",
+	finish_rework: "coach_works.worker_app.api.finish_rework",
 	supervisor_cards: "coach_works.worker_app.supervisor.supervisor_cards",
 	log_for: "coach_works.worker_app.supervisor.log_for",
 	card_materials: "coach_works.worker_app.supervisor_actions.card_materials",

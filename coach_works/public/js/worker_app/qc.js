@@ -16,6 +16,12 @@ const RESULTS = [
 	["REWORK REQUIRED", "qc_rework"],
 ];
 
+// what a row says before its next check is opened, by the result of the last one
+const CHECK_AGAIN = {
+	FAIL: "qc_again_failed",
+	"REWORK REQUIRED": "qc_again_rework",
+};
+
 // {jobs, at}: the last list, and when it was asked for
 let list = null;
 // why the last try to get a new list failed: a CallError
@@ -122,7 +128,13 @@ function jobRow(job, checklist) {
 		h(
 			"span",
 			{ class: "cwp-card-meta" },
-			h("span", null, started ? `${marked} / ${total}` : t("qc_not_started")),
+			h(
+				"span",
+				null,
+				started
+					? `${marked} / ${total}`
+					: t(CHECK_AGAIN[job.last_result] || "qc_not_started")
+			),
 			unsent
 				? h(
 						"span",
