@@ -107,6 +107,10 @@ export const STRINGS = {
 	move: "Move",
 	no_other_place: "There is no other place to move to.",
 	finish: "Finish",
+	rework: "Rework",
+	rework_done: "Rework done",
+	rework_done_confirm:
+		"Is everything on the list fixed? {vehicle} is checked again when all its rework is done.",
 	finish_confirm:
 		"Finish {operation} for {vehicle}? Running timers on this card will be stopped.",
 	unsent_on_card: "Some work on this card is not sent yet. Wait until it is sent, then finish.",
@@ -115,6 +119,8 @@ export const STRINGS = {
 	qc_title: "Quality Check",
 	qc_none: "No vehicles to check now.",
 	qc_not_started: "Not started",
+	qc_again_rework: "Check again after rework",
+	qc_again_failed: "Check again – last check failed",
 	qc_unsent: "Not sent yet",
 	qc_saved: "Saved ✓",
 	qc_other: "Other",

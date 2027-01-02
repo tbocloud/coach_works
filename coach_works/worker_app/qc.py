@@ -103,6 +103,21 @@ def _drafts(jobs: list[str]) -> dict:
 	return {row.coach_job: row.name for row in rows}
 
 
+def _last_results(jobs: list[str]) -> dict:
+	"""job -> the overall result of its newest submitted Quality Inspection."""
+	if not jobs:
+		return {}
+	rows = frappe.get_list(
+		"Quality Inspection",
+		filters={"coach_job": ["in", jobs], "docstatus": 1},
+		fields=["coach_job", "overall_result"],
+		order_by="creation asc",
+		limit_page_length=0,
+	)
+	# oldest first, so the newest of a job is the one kept
+	return {row.coach_job: row.overall_result for row in rows}
+
+
 def _latest_draft(job: str) -> str | None:
 	"""The job's newest draft, also one committed after this request began (a locking read)."""
 	rows = frappe.db.get_values(
@@ -119,7 +134,8 @@ def _latest_draft(job: str) -> str | None:
 
 @frappe.whitelist(methods=["POST"])
 def qc_jobs() -> dict:
-	"""The supervisor's jobs at Quality Check, with how far each open draft is marked. Creates nothing."""
+	"""The supervisor's jobs at Quality Check, with how far each open draft is marked and the result
+	of the last submitted check. Creates nothing."""
 	_user, employee = _supervisor()
 	jobs = frappe.get_list(
 		"Coach Job",
@@ -140,6 +156,7 @@ def qc_jobs() -> dict:
 		):
 			statuses[row.parent].append(row.status)
 	vehicles = _vehicles(jobs)
+	last_results = _last_results(jobs)
 
 	result = []
 	for job in jobs:
@@ -151,6 +168,7 @@ def qc_jobs() -> dict:
 				"inspection": draft,
 				"marked": sum(status in STATUS_MARK for status in statuses[draft]) if draft else None,
 				"total": len(statuses[draft]) if draft else None,
+				"last_result": last_results.get(job) or None,
 			}
 		)
 	return {"jobs": result}

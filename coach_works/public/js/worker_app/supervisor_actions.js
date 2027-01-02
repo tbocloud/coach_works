@@ -1,5 +1,6 @@
 // The supervisor's buttons on a card: Materials (issue and return), Place and Finish.
 // They check live stock and the card's live state, so they need the network and are never queued.
+// The worker's Rework done is the same sheet as Finish.
 import { append, cardLabel, cardName, choiceList, h, load, openSheet } from "./screens";
 import { t } from "./strings";
 import * as queue from "./queue";
@@ -302,7 +303,17 @@ function openPlaceSheet(card) {
 // ---------- finish ----------
 
 function openFinishSheet(card) {
-	const sheet = actionSheet(`${t("finish")} · ${cardLabel(card)}`);
+	const text = t("finish_confirm", { operation: card.operation || "", vehicle: cardName(card) });
+	finishSheet(card, "finish", t("finish"), text);
+}
+
+export function openReworkDoneSheet(card) {
+	const text = t("rework_done_confirm", { vehicle: cardName(card) });
+	finishSheet(card, "finish_rework", t("rework_done"), text);
+}
+
+function finishSheet(card, method, title, text) {
+	const sheet = actionSheet(`${title} · ${cardLabel(card)}`);
 	const problem = problemText();
 	// the server takes no work for a finished card, so work still on this phone goes first
 	const unsentWork = async () => {
@@ -311,11 +322,7 @@ function openFinishSheet(card) {
 		return t("unsent_on_card");
 	};
 	sheet.draw(
-		h(
-			"p",
-			{ class: "cwp-sheet-text" },
-			t("finish_confirm", { operation: card.operation || "", vehicle: cardName(card) })
-		),
+		h("p", { class: "cwp-sheet-text" }, text),
 		problem,
 		h(
 			"button",
@@ -324,8 +331,7 @@ function openFinishSheet(card) {
 				class: "cwp-btn cwp-btn-primary",
 				onclick: async () => {
 					const args = { job_card: card.job_card };
-					if (await sheet.run("finish", args, null, problem, unsentWork))
-						sheet.showDone();
+					if (await sheet.run(method, args, null, problem, unsentWork)) sheet.showDone();
 				},
 			},
 			t("yes")

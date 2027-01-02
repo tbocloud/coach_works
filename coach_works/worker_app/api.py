@@ -16,8 +16,9 @@ from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 
 from coach_works.events import _work_done_options
 from coach_works.services.access import worker_place
+from coach_works.services.production import finish_card
 from coach_works.worker_app.auth import app_role, employee_of
-from coach_works.worker_app.queue import PHOTO_SUFFIX, canonical_id, corrected, once
+from coach_works.worker_app.queue import PHOTO_SUFFIX, canonical_id, corrected, lock_row, once
 
 CLOSED_STATUSES = ("Completed", "Cancelled")
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
@@ -37,6 +38,7 @@ CARD_FIELDS = [
 	"is_subcontracted",
 	"skip_material_transfer",
 	"transferred_qty",
+	"remarks",
 ]
 
 
@@ -270,6 +272,10 @@ def card_view(
 		"is_subcontracted": cint(card.get("is_subcontracted")),
 		"skip_material_transfer": cint(card.get("skip_material_transfer")),
 		"materials_issued": flt(card.get("transferred_qty")) > 0,
+		"is_rework": cint(card.get("is_corrective_job_card")),
+		# what to fix, one line per point
+		"to_fix": (card.get("remarks") or "").splitlines() if card.get("is_corrective_job_card") else [],
+		"worked": any(row.get("to_time") for row in logs),
 	}
 
 
@@ -356,6 +362,35 @@ def stop(
 
 	with app_saves():
 		return once(client_id, "stop", job_card, run)
+
+
+@frappe.whitelist(methods=["POST"])
+def finish_rework(job_card: str, client_id: str, phone_now: str | None = None) -> dict:
+	"""The worker's "Rework done": closes a rework card they worked on, once nobody is working on it.
+
+	Finishing a normal card stays with the supervisor."""
+	_user, employee = _app_user()
+	lock_row("Job Card", job_card)
+
+	def run() -> dict:
+		card = _open_card(job_card)
+		if not card.is_corrective_job_card:
+			frappe.throw(_("Only your supervisor can finish this."), frappe.PermissionError)
+		if not any(row.employee == employee for row in card.time_logs):
+			frappe.throw(_("Start this work first."))
+		running = {row.employee for row in card.time_logs if row.from_time and not row.to_time}
+		if employee in running:
+			frappe.throw(_("Stop your work first."))
+		if running:
+			names = [frappe.db.get_value("Employee", name, "employee_name") or name for name in running]
+			frappe.throw(_("{0} is still working on this.").format(", ".join(sorted(names))))
+		# a worker may not submit Job Cards; the checks above allow this one
+		card.flags.ignore_permissions = True
+		finish_card(card)
+		return {}
+
+	with app_saves():
+		return once(client_id, "finish", job_card, run)
 
 
 def _photo_upload() -> bytes:

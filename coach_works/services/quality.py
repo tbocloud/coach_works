@@ -4,7 +4,7 @@
 Every point is marked OK (Accepted) or NOT OK (Rejected) by hand, and none may be blank on submit.
 The events in `coach_works.events` map the overall result to the inspection's status, refuse PASS
 while a point is NOT OK, tag each NOT OK point to the workers of its operation, and move the job
-to Ready on a submitted PASS.
+to Ready on a submitted PASS. REWORK REQUIRED sends it back to work (`coach_works.services.rework`).
 """
 
 import frappe
@@ -17,6 +17,7 @@ from coach_works.setup.qc_templates import FOOD_CART_TEMPLATE, VEHICLE_TEMPLATE
 QC_STAGE = "Quality Check"
 READY_STAGE = "Ready"
 PASS = "PASS"
+REWORK = "REWORK REQUIRED"
 # overall result -> Quality Inspection status
 RESULT_STATUS = {"PASS": "Accepted", "FAIL": "Rejected", "REWORK REQUIRED": "Rejected"}
 NOT_OK = "Rejected"
@@ -203,7 +204,8 @@ def employee_name(employee: str) -> str:
 
 
 def after_submit(qi) -> None:
-	"""PASS: the job is Ready (if it is still in Quality Check). Otherwise the job gets the NOT OK list."""
+	"""PASS: the job is Ready (if it is still in Quality Check). Otherwise the job gets the NOT OK list,
+	and REWORK REQUIRED gives each operation with NOT OK points a rework card."""
 	if qi.overall_result == PASS:
 		job = frappe.get_doc("Coach Job", qi.coach_job)
 		if job.stage == QC_STAGE:
@@ -211,6 +213,12 @@ def after_submit(qi) -> None:
 			job.db_set("qc_passed_by", qi.name, update_modified=False)
 			set_stage(job, READY_STAGE)
 		return
+
+	rework = []
+	if qi.overall_result == REWORK and frappe.db.get_value("Coach Job", qi.coach_job, "stage") == QC_STAGE:
+		from coach_works.services.rework import start_rework
+
+		rework = start_rework(qi)
 
 	esc = escape_html
 	points = [
@@ -225,4 +233,7 @@ def after_submit(qi) -> None:
 	text = _("Quality Check {0}: {1}.").format(esc(qi.name), esc(_(qi.overall_result)))
 	if points:
 		text += "<br>" + _("NOT OK points:") + "<ul>" + "".join(points) + "</ul>"
+	if rework:
+		cards = ", ".join(f"{esc(card.operation)} ({esc(card.name)})" for card in rework)
+		text += _("Rework Job Cards: {0}").format(cards)
 	frappe.get_doc("Coach Job", qi.coach_job).add_comment("Comment", text)

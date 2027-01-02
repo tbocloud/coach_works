@@ -284,6 +284,17 @@ def job_card_validate(doc, method=None):
 				frappe.throw(_("Row #{0}: Work Done must be one of: {1}").format(row.idx, ", ".join(options)))
 
 
+def job_card_on_submit(doc, method=None):
+	"""A finished rework card: with no other one open, the job goes back to Quality Check."""
+	if not (doc.get("is_corrective_job_card") and doc.get("coach_job")):
+		return
+	from coach_works.services.production import move_to_quality_check
+
+	# ERPNext only completes cards that make an item; a rework card makes none
+	doc.db_set("status", "Completed")
+	move_to_quality_check(doc.coach_job, doc.work_order)
+
+
 def _check_may_log(employee, session_user):
 	"""A supervisor logs for a worker with a login only when the manager allowed it."""
 	values = frappe.db.get_value("Employee", employee, ["user_id", "supervisor_may_log", "employee_name"])
@@ -395,7 +406,8 @@ def quality_inspection_validate(doc, method=None):
 
 
 def quality_inspection_on_submit(doc, method=None):
-	"""PASS moves the job to Ready; FAIL or REWORK keeps it in Quality Check with a note of the NOT OK points."""
+	"""PASS moves the job to Ready; FAIL keeps it in Quality Check with a note of the NOT OK points; REWORK
+	REQUIRED also makes rework cards and takes it back to In Work."""
 	if not doc.get("coach_job"):
 		return
 	from coach_works.services.quality import after_submit

@@ -45,6 +45,7 @@ Frappe 16 app for Unicorn Coach Works (India), v2: estimate → quotation → sa
 - QC: the paper checklist is a Quality Inspection Template (`setup/qc_templates.py`, sections A–J).
   - PASS sets status Accepted, and FAIL or REWORK REQUIRED set Rejected.
   - PASS is refused while any point is NOT OK.
+  - REWORK REQUIRED makes a corrective Job Card per operation with NOT OK points (`services/rework.py`) and sets the stage to In Work. The last one finished brings back Quality Check. FAIL only leaves a comment.
   - A Delivery Note (or an invoice that updates stock) is refused without a current PASS.
 - Roles (`setup/roles.py`):
   - Coach Manager has everything.
