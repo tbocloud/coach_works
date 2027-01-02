@@ -9,6 +9,10 @@ frappe.ui.form.on("Build Estimate", {
 		frm.set_query("build_template", () => ({ filters: { disabled: 0 } }));
 	},
 
+	build_template(frm) {
+		coach_works.build_estimate.fill_from_template(frm);
+	},
+
 	refresh(frm) {
 		if (frm.is_new()) return;
 		frm.set_intro("");
@@ -30,6 +34,45 @@ frappe.ui.form.on("Build Estimate", {
 frappe.provide("coach_works.build_estimate");
 
 Object.assign(coach_works.build_estimate, {
+	// Show the template's rows as soon as it is chosen. Without this they appear only after a save.
+	async fill_from_template(frm) {
+		const template = frm.doc.build_template;
+		if (!template || (frm.doc.status || "Draft") !== "Draft") return;
+		// without the cost fields the rows would be saved with no rates: the save fills them instead
+		if (!frappe.perm.has_perm("Build Estimate", 1, "write")) return;
+
+		const name = frm.doc.name;
+		const { message } = await frappe.call({
+			method: "coach_works.services.estimate.get_template_rows",
+			args: { template, overhead_percent: frm.doc.overhead_percent },
+			freeze: true,
+		});
+		// another template or estimate was opened while waiting
+		if (!message || frm.doc.name !== name || frm.doc.build_template !== template) return;
+
+		const tables = Object.keys(message.rows);
+		const fill = () => {
+			for (const table of tables) {
+				frm.clear_table(table);
+				message.rows[table].forEach((row) => frm.add_child(table, row));
+			}
+			Object.assign(frm.doc, message.totals);
+			frm.dirty();
+			frm.refresh_fields();
+			coach_works.build_estimate.show_totals(frm);
+		};
+		if (tables.some((table) => (frm.doc[table] || []).length)) {
+			frappe.confirm(
+				__("Replace the rows in this estimate with those of {0}?", [
+					frappe.utils.escape_html(template).bold(),
+				]),
+				fill
+			);
+		} else {
+			fill();
+		}
+	},
+
 	async make_quotation(frm) {
 		if (frm.is_dirty()) await frm.save();
 		const { message } = await frappe.call({
@@ -45,6 +88,8 @@ Object.assign(coach_works.build_estimate, {
 		if (!frappe.perm.has_perm("Build Estimate", 1, "read")) return;
 		const fmt = (v) => format_currency(v || 0);
 		const colour = d.margin < 0 ? "red" : d.margin_percent < 10 ? "orange" : "green";
+		// a headline is added below the one already shown, so take the old totals away first
+		frm.dashboard.clear_headline();
 		frm.dashboard.set_headline_alert(
 			`<div style="line-height:1.8">
 				${__("Cost")}: <b>${fmt(d.total_cost)}</b> &nbsp;›&nbsp;

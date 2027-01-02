@@ -155,6 +155,49 @@ def fill_from_template(doc, template: str) -> None:
 	_copy_rows(doc, frappe.get_cached_doc("Build Template", template))
 
 
+TOTAL_FIELDS = (
+	"material_cost",
+	"labour_cost",
+	"subcontract_cost",
+	"overhead_amount",
+	"total_cost",
+	"quoted_price",
+	"margin",
+	"margin_percent",
+)
+
+
+@frappe.whitelist()
+def get_template_rows(template: str, overhead_percent: float | None = None) -> dict:
+	"""A template's rows and the totals they give, for the estimate form to show before it is saved.
+
+	Nothing is saved. The estimate's own save checks the rows and works the totals out again.
+	"""
+	# the rows carry costs, so reading the template (as a supervisor may) is not enough
+	frappe.has_permission("Build Estimate", "write", throw=True)
+	source = frappe.get_doc("Build Template", template)
+	source.check_permission("read")
+
+	doc = frappe.new_doc("Build Estimate")
+	_copy_rows(doc, source)
+	if overhead_percent is None:
+		overhead_percent = frappe.db.get_single_value("Coach Works Settings", "overhead_percent")
+	doc.overhead_percent = flt(overhead_percent)
+	compute_row_amounts(doc)
+	compute_totals(doc)
+	doc.apply_fieldlevel_read_permissions()
+	return {
+		"rows": {
+			table: [
+				{k: v for k, v in row.as_dict().items() if k not in _ROW_SKIP and v is not None}
+				for row in doc.get(table)
+			]
+			for table in CHILD_TABLES
+		},
+		"totals": {field: doc.get(field) for field in TOTAL_FIELDS},
+	}
+
+
 @frappe.whitelist()
 def copy_from_job(estimate: str, source_job: str) -> None:
 	"""Replace the rows of a Draft estimate with those of the latest Accepted estimate of another job."""

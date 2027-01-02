@@ -1,7 +1,7 @@
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 
-from coach_works.services.estimate import copy_from_job, net_rate
+from coach_works.services.estimate import copy_from_job, get_template_rows, net_rate
 from coach_works.tests.factory import (
 	make_coach_job,
 	make_operation,
@@ -131,6 +131,55 @@ class TestBuildEstimate(ERPNextTestSuite):
 		own.build_template = template.name
 		own.save()
 		self.assertEqual(own.operations[0].planned_hours, 10)
+
+	def test_template_rows_match_the_saved_estimate(self):
+		ws = make_workstation("_Test Coach WS", "Work In Progress - _TC", 100)
+		op = make_operation("_Test Coach Op", ws)
+		item = make_stock_item("_Test Coach Plate", 50)
+		template = frappe.get_doc(
+			{
+				"doctype": "Build Template",
+				"template_name": "_Test Preview Template",
+				"operations": [{"operation": op, "workstation": ws, "planned_hours": 4, "labour_rate": 200}],
+				"materials": [{"operation": op, "item_code": item, "qty": 2, "uom": "Nos", "rate": 50}],
+				"quote_lines": [{"description": "Body work", "qty": 1, "rate": 5000, "is_body_work": 1}],
+			}
+		).insert()
+		job = make_coach_job().name
+
+		shown = get_template_rows(template.name, overhead_percent=10)
+		self.assertNotIn("name", shown["rows"]["operations"][0])
+		self.assertEqual(shown["totals"]["total_cost"], 990)
+
+		# the form saves the rows it was given: same rows once, same totals
+		doc = frappe.get_doc({"doctype": "Build Estimate", "coach_job": job, "overhead_percent": 10}).insert()
+		doc.build_template = template.name
+		for table, rows in shown["rows"].items():
+			for row in rows:
+				doc.append(table, row)
+		doc.save()
+		for table in ("operations", "materials", "quote_lines"):
+			self.assertEqual(len(doc.get(table)), 1)
+		self.assertEqual(doc.operations[0].labour_rate, 200)
+		for field, value in shown["totals"].items():
+			self.assertEqual(doc.get(field), value, field)
+
+	def test_template_rows_need_estimate_access(self):
+		template = frappe.get_doc(
+			{"doctype": "Build Template", "template_name": "_Test Private Template"}
+		).insert()
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": "_test_estimate_supervisor@example.com",
+				"first_name": "Supervisor",
+				"send_welcome_email": 0,
+				"roles": [{"role": "Coach Supervisor"}],
+			}
+		).insert(ignore_permissions=True)
+		with self.set_user(user.name):
+			with self.assertRaises(frappe.PermissionError):
+				get_template_rows(template.name)
 
 	def test_copy_from_job(self):
 		source = make_estimate(job=make_coach_job().name).insert()
